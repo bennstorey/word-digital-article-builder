@@ -56,9 +56,25 @@ the export reaching Dropbox to a new article being listed.
 The **Receiver key** field takes the receiver's `RECEIVER_KEY`. It is stored in
 the browser's localStorage (demo arrangement; see the receiver README).
 
-**Picture placement.** Numbered lists place by entry: the AI's match, or a
-filename such as `15 - F90.jpg`. A missing picture leaves its own frame empty
-instead of shifting the rest. **Opener** (header image): the AI's pick of the
+**Picture placement.** Numbered lists place by entry. Which entry a picture
+belongs to is read from the words of its file name (`decideEntries` in the
+engine, the same code as the receiver's `entries.js`): `17 - Cadillac Escalade
+ESV.jpg` goes to the entry titled Cadillac Escalade ESV. The number at the
+start counts only as a stand-in (a name with no words, `15.jpg`) or a tiebreak
+(the same title twice), unless the numbered names mostly agree with their
+numbers — then the numbering is the entry numbering and a lone disagreement
+keeps the desk's number, with a comment. The AI's reading of the picture is
+used last. A picture matching no entry stays in the Dossier and is listed in a
+comment on the headline; its frame gets the usual "fill or delete" comment. A
+missing picture leaves its own frame empty instead of shifting the rest.
+
+**Update of an earlier article.** Stage 1 lists the Dossier's other digital
+articles. Choose one and every entry that gets no new picture takes the picture
+that article has above the same entry name (its opener too, when the new
+article has none). New pictures win; a title that appears twice gets the
+earlier picture at its first occurrence and the new one at the second. The
+earlier pictures are already in the Dossier, so the article simply references
+them, as it does the new ones. **Opener** (header image): the AI's pick of the
 picture that best tells the story and works as a centred square crop (Apple
 News feed) and as landscape. It is never the picture directly below the header,
 but it may reuse another entry's picture. Without a pick, the header is left

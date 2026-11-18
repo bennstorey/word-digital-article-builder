@@ -493,3 +493,55 @@ template in Studio reaches the next article.
 - **Not yet:** the Check stage's frame count still uses the built-in copy; the
   long-term review template (71375) has no builder yet; the web version has no
   Studio access and keeps the built-in copies.
+
+## 17. Numbered pictures placed by number alone: 40 pictures on the wrong entries (FIXED, not yet run in Studio)
+
+**Reported:** 2026-11-18 (Benn, article 99305 "The 115 most tasteless cars of
+all time", an update of 88319 "The 74 most tasteless cars", dossier 77409)
+**Status:** built; receiver tests pass; needs a run on lab-studio with 99305's
+Word doc and pictures (dev build only — nothing promoted or deployed)
+
+- **What happened.** The writer numbered the 40 new pictures 1 to 42 as a
+  running number for the 41 new entries (75 to 115): `1 - Mercedes-AMG GT
+  SUV.jpg`, `2 - Audi SQ9.jpg`… Since §11 the number on the file name came
+  first, so the Mercedes-AMG GT SUV went on entry 1 (BMW X6) and so on down the
+  list. Every file name carried the car's name, which matched the entry title.
+  Benn fixed 99305 by hand (name matching placed 37 of 40; the 67 old entries
+  got their pictures from 88319 by title).
+- **The rule now** (`decideEntries`, in the engine and in the receiver's
+  `entries.js`, with tests on the real 99305 names in
+  `receiver/test/entries.test.js`): the words of the file name decide. They are
+  compared with every entry title, weighted so a make shared by several entries
+  counts for less than a model name in one; a title is taken when the shared
+  words cover 0.6 of either side and include something more than the make
+  ("Aston Martin V12 Speedster" does not match "Aston Martin Cygnet"). The
+  number is a stand-in for a name with no words, and a tiebreak when the same
+  title appears twice (Cadillac Escalade ESV at 5 and 91). The numbers are
+  trusted as entry numbers only when the numbered names mostly agree with them
+  — then a lone disagreement keeps the desk's number (§11's `10 - Renault
+  4.jpg`, chosen for entry 10) and the entry gets a comment. On 99305 they all
+  disagree, so the names win everywhere and a name that matches nothing stays
+  in the Dossier, listed in a comment on the headline, with the usual "fill or
+  delete" comment on its empty frame. The AI's reading of the picture comes
+  last, as before. On 99305's names this places 35 of 40: unplaced are the
+  three Benn could not place (McLaren M-81, Lotus 3 Eleven, Aston Martin V12
+  Speedster) and two whose names name another car than the entry (Rolls-Royce
+  Corniche for Silver Shadow, Mercury Lynx for Mercury Bobcat), which Benn
+  placed by eye.
+- **Update of an earlier article.** Stage 1 now lists the Dossier's digital
+  articles ("Update of an earlier article"). The plug-in reads the chosen
+  article's JSON (same Studio call as the templates), maps each entry title to
+  the picture above it (`previousPictures`), and fills every frame the new
+  pictures left empty (`fillFromPrevious`), the header included when the new
+  article has no opener. New pictures win; a repeated title takes the earlier
+  picture at its first occurrence and the new one at the second. The earlier
+  pictures are in the same Dossier already, so the article references their
+  ids like the new ones and Studio makes the Placed relations. A comment on
+  the headline says how many were reused.
+- **Receiver.** `ai.js` `settleEntries` replaces `keepFileNumbers`: `entry` is
+  the decision, `aiEntry` the model's own reading, plus `placedBy` and
+  `conflict`. The opener exclusions in `pipeline.js` use the same decisions. The
+  model is no longer told to keep the file number.
+- **Not yet:** the Check stage's "n of its pictures match" count uses the
+  built-in template; the standalone web page has no Studio access, so it
+  has no update option.
