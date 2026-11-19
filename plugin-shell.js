@@ -743,7 +743,11 @@
       credentials: 'omit',
       headers: Object.assign({ 'X-Proxy-Key': receiverKey() }, opts.headers || {}),
     }).then(function (r) {
-      if (r.status === 401) throw new Error('The receiver refused the key — check it and try again.');
+      if (r.status === 401) {
+        var refused = new Error('The receiver refused the key — check it and try again.');
+        refused.status = 401;
+        throw refused;
+      }
       if (!r.ok) {
         // The receiver explains itself in { error }; show that, not a bare status.
         return r.json().then(function (j) { return j && j.error; }, function () { return null; }).then(function (why) {
@@ -1359,6 +1363,7 @@
       '    <details class="wdab-more wdab-hidden" style="margin-top:8px" id="' + p + '-docx-key-row"><summary>Receiver key</summary>' +
       '      <input type="password" id="' + p + '-docx-key" autocomplete="off" style="margin-top:6px">' +
       '    </details>' +
+      '    <div class="wdab-wa-info wdab-hidden" id="' + p + '-docx-key-note"></div>' +
       '    <div class="wdab-wa-info wdab-hidden" id="' + p + '-docx-info"></div>' +
       '  </div>' +
       '  <div class="wdab-row wdab-hidden" id="' + p + '-url-row">' +
@@ -1468,11 +1473,38 @@
     $('docx-key-row').open = !receiverKey();
     function syncDocxFetch() { $('docx-key-row').classList.toggle('wdab-hidden', !$('docx-fetch').checked); }
     $('docx-fetch').addEventListener('change', syncDocxFetch);
+    // The stored key is tried against the receiver as soon as the dialog opens,
+    // so a stale key is found now — box unticked, key field open — and not when
+    // the document is sent (KNOWN-ISSUES §18: 99343 was built without its
+    // pictures because the browser held an old key and the refusal was only a
+    // note). A receiver that cannot be reached is left alone: the upload says so.
+    function showKeyNote(html) {
+      $('docx-key-note').innerHTML = html;
+      $('docx-key-note').classList.toggle('wdab-hidden', !html);
+    }
+    function checkReceiverKey() {
+      if (!SERVER.receiverWrites || !receiverKey()) return Promise.resolve(false);
+      return receiverFetch('/bundles?all=1')
+        .then(function () { showKeyNote(''); return true; })
+        .catch(function (e) {
+          if (e.status !== 401) return null;
+          $('docx-fetch').checked = false; syncDocxFetch();
+          $('docx-key-row').open = true;
+          showKeyNote('<div><strong>The receiver refused the stored key.</strong> Enter the current key to fetch the pictures; without it the document is converted without them.</div>');
+          return false;
+        });
+    }
     $('docx-key').addEventListener('change', function () {
       setReceiverKey($('docx-key').value.trim());
       $('wa-key').value = receiverKey();
+      showKeyNote('');
+      if (!receiverKey()) return;
+      // A new key is meant for fetching: tick the box again and try it now.
+      $('docx-fetch').checked = true; syncDocxFetch();
+      checkReceiverKey();
     });
     syncDocxFetch();
+    checkReceiverKey();
 
     $('source').addEventListener('change', function () {
       var src = $('source').value;
@@ -1731,8 +1763,9 @@
       } else {
         // Optionally send the doc to the receiver first: it fetches the Dropbox
         // pictures the doc links to, resizes them and runs the AI checks, as it
-        // does for a WhatsApp article. If that fails the doc is still parsed
-        // here, without pictures, and the reason is shown — nothing is lost.
+        // does for a WhatsApp article. If that fails the import stops with the
+        // reason: going on without pictures is the editor's choice (untick the
+        // box), never the plug-in's (KNOWN-ISSUES §18).
         var viaReceiver = $('docx-fetch').checked;
         if (viaReceiver && !receiverKey()) {
           showParseError('Enter the receiver key to fetch pictures, or untick the box.');
@@ -1747,17 +1780,19 @@
             : receiverFetch('/docs?name=' + encodeURIComponent(file.name) + (fresh ? '&fresh=1' : ''), {
                 method: 'POST', body: buf, headers: { 'Content-Type': 'application/octet-stream' },
               }).then(function (r) { return r.json(); })
-                .catch(function (e) { return { failed: e.message }; });
+                .catch(function (e) {
+                  var failed = new Error(e.message);
+                  failed.pictures = true;
+                  failed.status = e.status;
+                  throw failed;
+                });
           return Promise.all([loadMammoth(), fromReceiver]).then(function (x) {
             load.start('doc');
             var bundle = x[1];
             state.imageUrls = [];
             state.uploadedFilename = file.name.replace(/\.docx$/i, '');
             $('docx-info').classList.add('wdab-hidden');
-            if (bundle && bundle.failed) {
-              $('docx-info').innerHTML = '<div><strong>Pictures were not fetched.</strong> ' + esc(bundle.failed) + ' The document has been converted without them.</div>';
-              $('docx-info').classList.remove('wdab-hidden');
-            } else if (bundle) {
+            if (bundle) {
               state.bundle = bundle;
               useBundle(bundle);
               $('docx-info').innerHTML = bundleInfoHtml(bundle) +
@@ -1869,7 +1904,17 @@
         })
         .catch(function (err) {
           load.fail(brief(err.message, 140));
-          $('parse-error').textContent = (source === 'docx' ? 'Could not read the document: ' : '') + err.message;
+          var msg;
+          if (err.pictures) {
+            // The receiver refused or failed: nothing was built. The editor
+            // either fixes the key or unticks the box to go on without pictures.
+            msg = 'Pictures were not fetched: ' + err.message +
+              ' Fix the receiver key and read the document again, or untick “Fetch the linked pictures” to build the article without pictures.';
+            if (err.status === 401) { $('docx-key-row').open = true; $('docx-fetch').checked = true; syncDocxFetch(); }
+          } else {
+            msg = (source === 'docx' ? 'Could not read the document: ' : '') + err.message;
+          }
+          $('parse-error').textContent = msg;
           $('parse-error').style.display = 'block';
         })
         .then(function () {

@@ -494,6 +494,41 @@ template in Studio reaches the next article.
   long-term review template (71375) has no builder yet; the web version has no
   Studio access and keeps the built-in copies.
 
+## 18. Word doc built without its pictures: the receiver refused a stale key and the plug-in carried on (FIXED, not yet run in Studio)
+
+**Reported:** 2026-11-19 (Benn, article 99343 "180 new cars on the way between
+now and 2028", dossier 96377, an update of 96705)
+**Status:** built in `plugin-shell.js`; dev build only — nothing promoted or
+deployed; needs a run on lab-studio with the right key and once with a wrong one
+
+- **What happened.** "Fetch the linked pictures and run the AI checks" was
+  ticked. The doc linked a Dropbox folder of 13 pictures in its first line
+  ("New pics: https://www.dropbox.com/scl/fo/…", bare text, no hyperlink —
+  `docx-links.js` reads bare URLs, so that was fine). The article came out
+  with 181 empty image frames and only the two logos related.
+- **Cause.** The browser's stored receiver key (`wdab-receiver-key`, 10
+  characters) was not the receiver's `RECEIVER_KEY` (32). The receiver
+  answered 401 to `POST /docs`; it kept no trace (no bundle, no file). The
+  plug-in's Word path caught every receiver failure, wrote one line into
+  `docx-info` ("Pictures were not fetched. … converted without them") and
+  built the article anyway. The box is auto-ticked whenever *any* key is
+  stored, so the dialog looked ready. Posting the same doc with the right key
+  (`curl`, as the plug-in does) fetched all 13 pictures in 83 s and the AI
+  matched them to entries 159, 172, 176…
+- **Fix.** `receiverFetch` marks a 401 with `status`. When the dialog opens
+  (and when a key is typed), `checkReceiverKey` tries the stored key with
+  `GET /bundles?all=1`: a refusal unticks the box, opens the key field and
+  says so in `docx-key-note`; an unreachable receiver is left alone. On the
+  Word path a receiver failure now rejects the pipeline with
+  `err.pictures = true`: the import stops, the error reads "Pictures were not
+  fetched: … Fix the receiver key and read the document again, or untick …
+  to build the article without pictures". Going on without pictures is the
+  editor's choice.
+- **Not fixed here.** The tool still never reuses the pictures already in the
+  Dossier from the earlier article (§17's "Update of an earlier article" does,
+  in the dev build). 99343 itself still needs its 168 old pictures carried
+  over by car name and the 13 new ones placed.
+
 ## 17. Numbered pictures placed by number alone: 40 pictures on the wrong entries (FIXED, not yet run in Studio)
 
 **Reported:** 2026-11-18 (Benn, article 99305 "The 115 most tasteless cars of
