@@ -1244,10 +1244,18 @@ function useSharedFurniture(template) {
 // bonkers American cars" over ~50 bold items is a list; "First Drive: Geely
 // Starray" is an article. Question-style crossheads also mean an article.
 function looksLikeSnippetList(itemNames, title) {
-  const n = parseInt(((title || '').match(/\b(\d{1,3})\b/) || [])[1], 10);
-  if (!(n >= 3) || itemNames.length < 3) return null;
+  const head = title || '';
+  const n = parseInt((head.match(/\b(\d{1,3})\b/) || [])[1], 10);
+  // A list whose headline gives no count: "Every old-school off-roader on sale
+  // right now" (33 cars under bold names; read as a crosshead article on
+  // 2026-11-30, so its numbered pictures went by the first-drive rules).
+  // "Every …" or "All the …" over five or more items is a list.
+  const uncounted = !(n >= 3) && /^\s*(every|all (?:the|of the))\b/i.test(head) && itemNames.length >= 5;
+  if (!(n >= 3) && !uncounted) return null;
+  if (itemNames.length < 3) return null;
   const questions = itemNames.filter(t => /\?\s*$/.test(t)).length;
   if (questions > itemNames.length / 3) return null;
+  if (uncounted) return itemNames.length;
   return Math.abs(itemNames.length - n) <= 1 ? n : null;
 }
 
@@ -1694,9 +1702,10 @@ function buildCrosshead(template, meta, entries) {
   // The template ships a placeholder "SCORE: X/10". Only keep the component when
   // the document actually carried a score — otherwise drop it, rather than
   // leaving the placeholder for someone to notice and delete by hand.
+  // A list placed by picture name has no closing picture (sectionPictures).
   const tail = meta.score
     ? [spacer, scoreTitle, reviewImage]
-    : [spacer, reviewImage];
+    : meta.closingPicture === false ? [spacer] : [spacer, reviewImage];
   if (meta.score) scoreTitle.content = { text: [{ insert: meta.score }] };
   tail.forEach(comp => {
     comp.id = genId();

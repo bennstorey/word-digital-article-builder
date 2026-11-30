@@ -580,3 +580,53 @@ Word doc and pictures (dev build only — nothing promoted or deployed)
 - **Not yet:** the Check stage's "n of its pictures match" count uses the
   built-in template; the standalone web page has no Studio access, so it
   has no update option.
+
+## 19. "Every …" list built as a crosshead article: opener and closing picture from the upload order, first car with no picture (FIXED, not yet run in Studio)
+
+**Reported:** 2026-11-30 (Benn, article 100266 "Every old-school off-roader on
+sale right now", dossier 100231: 33 cars as bold names, pictures named `1 -
+Chevrolet Colorado ZR2.webp` … `33 - Scout Terra.webp`)
+**Status:** built in plug-in and receiver; receiver tests pass (56); the
+crosshead path checked in node on a 100266-shaped article; nothing published
+or deployed
+
+- **What happened.** The headline carries no count, so the doc was read as a
+  crosshead article (Type 3), and §12's first-drive rules ran: the first two
+  uploads (`3 - Ford Bronco`, `15 - Land Rover Defender`) went to the header
+  and the closing frame, the first crosshead (Colorado) got no frame, and the
+  Bronco's and Defender's own sections stayed empty. Benn fixed it by hand
+  (v0.29) and ruled: the opener may be duplicated with its entry; every entry
+  gets its picture; nothing goes in a frame at the end.
+- **Detection** (`looksLikeSnippetList` in the engine, the same rule in the
+  receiver's `docx-links.js`): five or more bold items under a headline that
+  starts "Every …" or "All the …" are a snippet list (Type 4), count or no
+  count. Question-style crossheads still mean an article. 100266's doc now
+  builds as a list: a frame per car, placed by file name, the opener the AI's
+  pick (placed twice when it is an entry's picture, never the first entry's).
+- **Crosshead path by name** (`sectionPictures`, for a crosshead article whose
+  pictures are nevertheless named for its sections): when half or more of the
+  pictures name a crosshead by the words of their file name (`matchEntry`),
+  every item gets a frame above it, the first included (a lead picture before
+  the first crosshead); section headings (Word headings) get none; frames fill
+  by name first and by the AI's section matches second; the opener is the AI's
+  pick unless it is the first item's picture; nothing is taken from the upload
+  order; the closing frame is dropped (`meta.closingPicture === false` in
+  `buildCrosshead`). The "Frames: n of m filled" comment says how many were
+  placed by file name. Otherwise §12's rules are unchanged.
+- **Comments name the file** (Benn, 2026-11-30): "AI: picture above chosen for
+  this section: 6 - Ford F-150 Tremor.jpg — rock-crawling, matching the rock
+  mode", so a numbered, named file can be checked against its frame without
+  taking the AI's word.
+- **Watermarks** (Benn, 2026-11-30, a Getty preview with its credit printed
+  across a Williams FW28 in another article): the receiver's picture step now
+  also returns `selection.watermarked` — every picture carrying a stock-agency
+  watermark, a credit or logo printed over it, or a preview stamp or ID
+  (`ai.js` `selectImages`; badges and sponsor logos on the car are not
+  watermarks). The plug-in (`watermarkNotes`) comments every frame holding
+  one: "Watermarked (Getty Images, credit …): file. Replace before
+  publishing", and the headline when the picture was not placed. Judged from
+  the same thumbnails the opener is chosen from, so a faint stamp can be
+  missed; a clear overlay like Getty's is what it is for.
+- **To ship:** commit both repos; `publish-plugin.sh dev`, prove on Discovery,
+  `publish-plugin.sh promote` for the lab; `fly deploy --remote-only --ha=false`
+  for the receiver.

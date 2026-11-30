@@ -68,6 +68,14 @@ used last. A picture matching no entry stays in the Dossier and is listed in a
 comment on the headline; its frame gets the usual "fill or delete" comment. A
 missing picture leaves its own frame empty instead of shifting the rest.
 
+**Crosshead articles with pictures named for the sections.** When half or
+more of the pictures name a crosshead by the words of their file name ("15 -
+Land Rover Defender.jpg" above "Land Rover Defender"), the article is placed
+like a list: a frame above every item, the first included, filled by name (the
+AI's section matches fill the rest); the opener is the AI's pick and may repeat
+an item's picture; nothing is taken from the upload order and there is no
+closing picture. Otherwise the first-drive rules apply (KNOWN-ISSUES §12).
+
 **Update of an earlier article.** Stage 1 lists the Dossier's other digital
 articles. Choose one and every entry that gets no new picture takes the picture
 that article has above the same entry name (its opener too, when the new
@@ -83,6 +91,10 @@ empty with a comment.
 **Comments.** Created articles carry Digital-editor comments (turn them off
 with the checkbox):
 - on the text next to each empty picture frame, with the chat's reason where known;
+- on each frame the AI filled on a crosshead article, naming the file and the AI's reason;
+- on each frame holding a picture the AI saw a watermark on (a Getty, Alamy or
+  Shutterstock stamp, a credit printed over the picture): "Watermarked (…):
+  file. Replace before publishing"; on the headline when it was not placed;
 - on the exact phrase for each AI copy query;
 - on leftover editor-instruction lines (`PICS:` etc.);
 - a summary on the headline (opener, links to fetch by hand, embeds).
@@ -104,7 +116,7 @@ user id.
 **Auto-detect** (the default) reads the type from the document:
 - three or more `N. Name` entries give countdown or ascending, by the direction most steps take;
 - Word's automatic numbering gives ascending;
-- bold item names whose count matches a number in the headline give a snippet list (question-style headings mean an article, not a list); topgear.com's own `numberedList: false` flag does the same for URLs;
+- bold item names whose count matches a number in the headline give a snippet list (question-style headings mean an article, not a list); so do five or more under a headline that starts "Every …" or "All the …" ("Every old-school off-roader on sale right now"); topgear.com's own `numberedList: false` flag does the same for URLs;
 - anything else gives crosshead.
 
 The dialog says what it found ("Detected: Type 2 — 18 numbered entries, 1 → 18"),

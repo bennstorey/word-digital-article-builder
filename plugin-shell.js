@@ -996,6 +996,20 @@
   // to the section on the engine note, cornering to handling — came in at
   // 0.5–0.6.
   var SECTION_CONFIDENCE = 0.5;
+  // Pictures named for the sections (Benn, 2026-11-30, "Every old-school
+  // off-roader on sale right now": 33 cars under bold names and no count in
+  // the headline, so read as a crosshead article; the rules above put the
+  // first two uploads in the header and the closing frame and gave the first
+  // car no frame). When half or more of the pictures name a section by the
+  // words of their file name, the article is a list in all but its type:
+  //   - a frame above every item, the first included; section headings (Word
+  //     headings over the items) get none;
+  //   - each frame takes the picture named for it; the AI's section matches
+  //     fill what the names leave;
+  //   - the opener is the AI's pick and may repeat an item's picture (placed
+  //     twice), but never the first item's, which sits directly below it;
+  //     nothing is taken from the upload order;
+  //   - no closing picture.
   function sectionPictures(entries, bundle) {
     var sel = (bundle && bundle.selection) || {};
     var images = orderedBundleImages(bundle || {});
@@ -1006,43 +1020,77 @@
       var im = images.filter(function (x) { return x.name === name; })[0];
       return im ? bundleFileUrl(bundle, im.file) : null;
     };
+    // Items a file name can name: the crossheads that are not section headings
+    var items = heads.filter(function (e) { return !isSectionHeading(e, entries); });
+    var byName = {};
+    images.forEach(function (im) {
+      var m = matchEntry(im.name, items);
+      var item = m.entry != null ? items[m.entry - 1] : null;
+      if (!item || byName[norm(item.crosshead)] || !urlOf(im.name)) return;
+      byName[norm(item.crosshead)] = im.name;
+    });
+    var namedCount = Object.keys(byName).length;
+    var named = namedCount >= 2 && namedCount * 2 >= images.length;
+
     var taken = {};
-    images.slice(0, 2).forEach(function (im) { taken[im.name] = true; });
+    if (!named) images.slice(0, 2).forEach(function (im) { taken[im.name] = true; });
+    var chosen = {};
+    Object.keys(byName).forEach(function (k) { chosen[k] = { file: byName[k], byName: true }; taken[byName[k]] = true; });
 
     var out = entries.map(function (e) { return Object.assign({}, e, { bodyParts: (e.bodyParts || []).slice() }); });
     var notes = [];
-    var filled = 0, frames = 0;
+    var filled = 0, frames = 0, lead = [];
     // Best matches first, so a picture goes to the section it fits most surely
     var claims = (sel.placements || []).filter(function (p) {
       return p.section && p.confidence >= SECTION_CONFIDENCE && urlOf(p.file);
     }).sort(function (a, b) { return b.confidence - a.confidence; });
-    var chosen = {};
     claims.forEach(function (p) {
       var k = norm(p.section);
       if (taken[p.file] || chosen[k]) return;
       chosen[k] = p; taken[p.file] = true;
     });
     out.forEach(function (e, i) {
-      if (!e.crosshead || i === 0 || entries[i] === heads[0]) return;
-      // The frame above crosshead i is the last thing in the section before it
+      if (!e.crosshead) return;
+      if (named ? isSectionHeading(e, entries) : (i === 0 || entries[i] === heads[0])) return;
       var best = chosen[norm(e.crosshead)];
-      out[i - 1].bodyParts.push({ picture: best ? urlOf(best.file) : PICTURE_EMPTY });
+      var frame = { picture: best ? urlOf(best.file) : PICTURE_EMPTY };
+      // The frame above crosshead i is the last thing in the section before
+      // it; above the very first crosshead it opens the copy (lead).
+      if (i === 0) lead.push(frame); else out[i - 1].bodyParts.push(frame);
       frames++;
       if (!best) return;
       filled++;
-      notes.push({ anchor: { crosshead: e.crosshead }, text: AI_PREFIX + 'picture above chosen for this section' + (best.reason ? ' — ' + brief(best.reason, 80) : '') });
+      if (best.byName) return; // placed by its file name, which says so itself
+      // The file name is the editor's cross-check (Benn, 2026-11-30): a
+      // numbered, named file says where it belongs without taking the AI's word.
+      notes.push({ anchor: { crosshead: e.crosshead }, text: AI_PREFIX + 'picture above chosen for this section: ' + best.file + (best.reason ? ' — ' + brief(best.reason, 80) : '') });
     });
     // A picture matched to the first section has no frame; un-take it
     var first = chosen[norm(heads[0].crosshead)];
-    if (first) delete taken[first.file];
+    if (first && !named) delete taken[first.file];
+    // The opener of a named list: the AI's pick, unless it is the first
+    // item's picture (openerNote then says so and the header stays empty).
+    var header = null;
+    if (named && sel.hero && urlOf(sel.hero) && (!items[0] || byName[norm(items[0].crosshead)] !== sel.hero)) {
+      header = urlOf(sel.hero);
+      taken[sel.hero] = true;
+    }
 
     var left = images.filter(function (im) { return !taken[im.name]; }).length;
     if (frames) {
       notes.push({ anchor: {}, text: 'Frames: ' + filled + ' of ' + frames + ' filled.' +
+        (named ? ' ' + namedCount + ' placed by file name.' : '') +
         (frames - filled ? ' Fill or delete the empty ones.' : '') +
         (left ? ' ' + left + ' spare picture' + (left === 1 ? '' : 's') + ' in the Dossier.' : '') });
     }
-    return { entries: out, notes: notes, frames: frames, filled: filled };
+    return { entries: out, notes: notes, frames: frames, filled: filled, named: named, lead: lead, header: header };
+  }
+
+  // A crosshead article placed by picture name (sectionPictures): the header
+  // is the only fixed frame, and takes the opener when there is one.
+  function namedSlots(created, headerUrl) {
+    var hero = headerUrl ? created.filter(function (c) { return c.url === headerUrl; })[0] : null;
+    return [hero ? hero.id : null];
   }
 
   // Image object ids per frame, in frame order (null = leave empty).
@@ -1145,6 +1193,30 @@
       notes.push({ anchor: { entry: m.entry }, text: 'Chat says this picture was missing (' + brief(m.note, 60) + '). Check it.' });
     });
     return notes.concat(placementNotes(placement));
+  }
+
+  // Pictures the AI saw a watermark on (selection.watermarked: a stock-agency
+  // stamp, a credit printed over the picture): a note on every frame holding
+  // one, or on the headline when it was not placed (Benn, 2026-11-30, a Getty
+  // preview on a Williams FW28).
+  function watermarkNotes(digital, created, bundle) {
+    var marks = (bundle && bundle.selection && bundle.selection.watermarked) || [];
+    if (!marks.length) return [];
+    var nameOf = function (url) { return decodeURIComponent(String(url).split('/').pop()); };
+    var content = digital.data.content || [];
+    var notes = [];
+    marks.forEach(function (w) {
+      var c = created.filter(function (x) { return nameOf(x.url) === w.file; })[0];
+      var text = 'Watermarked (' + brief(w.mark, 40) + '): ' + w.file + '. Replace before publishing.';
+      var at = [];
+      content.forEach(function (comp, i) {
+        var img = comp.content && comp.content.image;
+        if (c && img && String(img.id) === String(c.id)) at.push(i);
+      });
+      if (!at.length) { notes.push({ anchor: {}, text: text + ' It is in the Dossier, not placed.' }); return; }
+      at.forEach(function (i) { notes.push({ anchor: { index: i }, text: text }); });
+    });
+    return notes;
   }
 
   // ─── Shared converter UI ───────────────────────────────────────────────────
@@ -1957,10 +2029,19 @@
           // section go under that section; the rest become a gallery.
           var sectioned = created && state.bundleKey && state.parsedData.type === 'crosshead'
             ? sectionPictures(state.parsedData.entries, state.bundle) : null;
+          // Placed by picture name: the first item's frame opens the copy,
+          // and the closing frame is dropped.
+          var named = !!(sectioned && sectioned.named);
+          var crossMeta = meta;
+          if (named) {
+            var introParts = meta.introParts && meta.introParts.length ? meta.introParts
+              : meta.intro ? [mkPart([{ insert: meta.intro }], false)] : [];
+            crossMeta = Object.assign({}, meta, { introParts: introParts.concat(sectioned.lead), closingPicture: false });
+          }
           var d = state.parsedData.type === 'crosshead'
-            ? buildCrosshead(template, meta, sectioned ? sectioned.entries : state.parsedData.entries)
+            ? buildCrosshead(template, crossMeta, sectioned ? sectioned.entries : state.parsedData.entries)
             : buildNumbered(template, meta, state.parsedData.entries, state.parsedData.type);
-          var ids = created ? assignSlots(d, created, state.placement) : null;
+          var ids = !created ? null : named ? namedSlots(created, sectioned.header) : assignSlots(d, created, state.placement);
           // An update: the earlier article's pictures fill the frames the new
           // pictures left empty, by entry title. Their objects are already in
           // this Dossier, so the article can reference them like the new ones.
@@ -1989,6 +2070,7 @@
               .concat(opener ? [opener] : [])
               .concat(reusedNote)
               .concat(expectPictures ? pictureNotes(placed.digital, bundle, state.placement) : [])
+              .concat(expectPictures ? watermarkNotes(placed.digital, created || [], bundle) : [])
               .concat(sectioned ? sectioned.notes : []);
             var withComments = addComments(placed.digital, notes, currentUserId());
             placed.digital = withComments.digital;
