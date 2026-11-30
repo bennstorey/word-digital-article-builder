@@ -247,6 +247,21 @@ function galleryUrls(json) {
   if (!Array.isArray(media)) return [];
   return media.map(m => m && m.image && m.image.src).filter(src => typeof src === 'string' && src).map(articleImageUrl);
 }
+// The carousel at the top of a topgear.com article, as a body gallery block.
+// Its first slide is the hero picture, which the article already opens on, so
+// that slide is left out and the rest keep the web order. Null when nothing
+// but the hero is left.
+function carouselBlock(article) {
+  const list = Array.isArray(article.carousel) ? article.carousel : [];
+  const heroSrc = article.image && article.image.src;
+  const hero = heroSrc ? imageFileName(articleImageUrl(heroSrc)) : null;
+  const media = list.filter(m => m && m.image && typeof m.image.src === 'string' && m.image.src);
+  const rest = media.filter((m, i) => !(i === 0 && (!hero || imageFileName(articleImageUrl(m.image.src)) === hero)));
+  if (!rest.length) return null;
+  const json = JSON.stringify({ component: 'Carousel', props: { media: rest } }).replace(/</g, '\\u003c');
+  // "<\/script>" escaped: this engine sits inside an inline <script> in index.html
+  return '<script type="application/json">' + json + '<\/script>';
+}
 // A gallery among the body paragraphs is carried as { gallery: [urls] } and
 // built as a slideshow where it sat. Only the crosshead layout places them.
 const galleryOf = p => p.hasAttribute(GALLERY_ATTR) ? JSON.parse(p.getAttribute(GALLERY_ATTR)) : null;
@@ -1126,10 +1141,18 @@ function useSharedFurniture(template) {
 // bonkers American cars" over ~50 bold items is a list; "First Drive: Geely
 // Starray" is an article. Question-style crossheads also mean an article.
 function looksLikeSnippetList(itemNames, title) {
-  const n = parseInt(((title || '').match(/\b(\d{1,3})\b/) || [])[1], 10);
-  if (!(n >= 3) || itemNames.length < 3) return null;
+  const head = title || '';
+  const n = parseInt((head.match(/\b(\d{1,3})\b/) || [])[1], 10);
+  // A list whose headline gives no count: "Every old-school off-roader on sale
+  // right now" (33 cars under bold names; read as a crosshead article on
+  // 2026-11-30, so its numbered pictures went by the first-drive rules).
+  // "Every …" or "All the …" over five or more items is a list.
+  const uncounted = !(n >= 3) && /^\s*(every|all (?:the|of the))\b/i.test(head) && itemNames.length >= 5;
+  if (!(n >= 3) && !uncounted) return null;
+  if (itemNames.length < 3) return null;
   const questions = itemNames.filter(t => /\?\s*$/.test(t)).length;
   if (questions > itemNames.length / 3) return null;
+  if (uncounted) return itemNames.length;
   return Math.abs(itemNames.length - n) <= 1 ? n : null;
 }
 
@@ -1215,7 +1238,13 @@ async function parseFromUrl(articleUrl, type) {
               reason: `topgear.com list of ${entries.length}${article.reversedList ? ', counting down' : ''}` };
       }
     } else {
-      const bodyHtml = (typeof article.body === 'string' && article.body.includes('<')) ? article.body : '';
+      let bodyHtml = (typeof article.body === 'string' && article.body.includes('<')) ? article.body : '';
+      // The gallery at the top of the web page is the article's carousel, not
+      // a block in the body, so it was never placed (Polestar Formula 2030,
+      // 2026-11-10). It goes in front of the body as a gallery block and is
+      // placed like the inline ones.
+      const topGallery = carouselBlock(article);
+      if (topGallery) { bodyHtml = topGallery + bodyHtml; debug.topGallery = true; }
       debug.bodyHtmlLength = bodyHtml.length;
       if (type === 'auto') { detected = detectArticleType(bodyHtml, { title: meta.title || meta.feedHeadline }); type = detected.type; }
       const parsed = parseBody(bodyHtml, type);
@@ -1490,7 +1519,9 @@ function buildCrosshead(template, meta, entries) {
   channelFollow.id = genId();
 
   const introComps = [];
-  if (meta.intro) {
+  // A gallery ahead of the first crosshead is kept even when there is no
+  // intro copy (an article that opens on a crosshead).
+  if (meta.intro || (meta.introParts || []).some(isGalleryPart)) {
     const parts = meta.introParts && meta.introParts.length
       ? meta.introParts
       : [mkPart([{ insert: meta.intro }], false)];
@@ -1514,9 +1545,11 @@ function buildCrosshead(template, meta, entries) {
   // The channel FOLLOW block goes directly after the article's first paragraph:
   // after the first intro paragraph when there is an intro, otherwise after the
   // first crosshead section (matching the reference articles).
+  // A gallery above the first paragraph does not count as that paragraph.
   let followPlaced = false;
-  if (introComps.length) {
-    introComps.splice(1, 0, deepClone(channelFollow));
+  const firstIntroText = introComps.findIndex(comp => comp.identifier !== 'slideshow' && comp.identifier !== PICTURE_HOLD);
+  if (firstIntroText >= 0) {
+    introComps.splice(firstIntroText + 1, 0, deepClone(channelFollow));
     followPlaced = true;
   }
 
@@ -1566,9 +1599,10 @@ function buildCrosshead(template, meta, entries) {
   // The template ships a placeholder "SCORE: X/10". Only keep the component when
   // the document actually carried a score — otherwise drop it, rather than
   // leaving the placeholder for someone to notice and delete by hand.
+  // A list placed by picture name has no closing picture (sectionPictures).
   const tail = meta.score
     ? [spacer, scoreTitle, reviewImage]
-    : [spacer, reviewImage];
+    : meta.closingPicture === false ? [spacer] : [spacer, reviewImage];
   if (meta.score) scoreTitle.content = { text: [{ insert: meta.score }] };
   tail.forEach(comp => {
     comp.id = genId();
@@ -1742,6 +1776,249 @@ function pullQuoteNotes(meta, prefix) {
     anchor: { quote: q.text },
     text: (prefix || '') + 'Web pull quote: style or delete.',
   }));
+}
+
+// ─── Picture → entry ───────────────────────────────────────────────────────
+// Which numbered entry a picture belongs to, from its file name.
+//
+// The words of the file name decide: "17 - Cadillac Escalade ESV.jpg" goes to
+// the entry titled Cadillac Escalade ESV, whatever the 17 means. The number at
+// the start is only a stand-in (a name with no words, "15.jpg") or a tiebreak
+// (the same title twice), unless the numbering is shown to be the entry
+// numbering — see decideEntries. On article 99305 (18 Nov 2026) the writer
+// numbered 40 new pictures 1–42 as a running number for entries 75–115, and the
+// number-first rule put every one of them on the wrong entry.
+//
+// The same code lives in the receiver (claude-project-web-digital-topgear,
+// receiver/entries.js), with the tests. Keep the two in step.
+
+// "15 - F90.jpg", "15-F90.jpg", "15.jpg", "1---BMW-X6". Camera names such as
+// "03.02.2026-Geely…" are not read as entry 3 (a digit follows the separator).
+const ENTRY_NAME = /^0*(\d{1,3})(?:[\s._-]+(?!\d)|\.[a-z]+$)/i;
+
+function entryFromName(name) {
+  const m = ENTRY_NAME.exec(name || '');
+  return m ? Number(m[1]) : null;
+}
+
+// Words that say nothing about which car it is.
+const ENTRY_STOP = new Set(['the', 'a', 'an', 'of', 'and', 'by', 'to', 'in', 'for', 'with', 'new',
+  'edition', 'editions', 'generation', 'gen', 'mk', 'mark', 'version',
+  'pic', 'pics', 'photo', 'image', 'img', 'copy', 'final', 'web', 'hero', 'opener']);
+
+function entryTokens(text) {
+  return String(text || '').toLowerCase()
+    .normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .replace(/[’'`]/g, '')
+    .replace(/\([^)]*\)/g, ' ')          // "(third generation)", "(XJ)"
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim().split(/\s+/)
+    .filter(t => t && !ENTRY_STOP.has(t))
+    .filter((t, i, a) => a.indexOf(t) === i);
+}
+
+// The words of a file name: no extension, no leading entry number.
+function nameWords(file) {
+  let s = String(file || '').replace(/\.[a-z0-9]{2,5}$/i, '');
+  if (entryFromName(file) != null) s = s.replace(/^\s*0*\d{1,3}[\s._-]*/, '');
+  return entryTokens(s);
+}
+
+// Entries as [{ number, name }] from "18. Name" strings or parsed entries
+// ({ number, name } or crosshead entries). Section headings are skipped.
+function entryTitleList(entries) {
+  return (entries || []).map((e, i) => {
+    if (typeof e === 'string') {
+      const m = e.match(/^\s*0*(\d+)[.)]?\s+(.*)$/);
+      return m ? { number: Number(m[1]), name: m[2] } : { number: i + 1, name: e };
+    }
+    if (!e || e.section) return null;
+    return { number: e.number != null ? e.number : i + 1, name: e.name || e.crosshead || '' };
+  }).filter(e => e && e.name);
+}
+
+const ENTRY_MATCH_THRESHOLD = 0.6;
+
+// Makes written as two words. A title's make is its first word, or its first
+// two when they are one of these, so that "Aston Martin V12 Speedster" shares
+// nothing distinctive with "Aston Martin Cygnet" but "Pininfarina Battista
+// Batman" does share "Battista" with "Pininfarina Battista/B95…".
+const ENTRY_MAKES = new Set(['aston martin', 'alfa romeo', 'land rover', 'range rover', 'rolls royce',
+  'mercedes benz', 'mercedes amg', 'mercedes maybach', 'great wall', 'de tomaso', 'w motors',
+  'david brown', 'lynk co', 'chelsea truck', 'hispano suiza', 'austin healey', 'ac cars',
+  'am general', 'mini cooper', 'vauxhall opel', 'citroen ds', 'ds automobiles', 'ram trucks',
+  'general motors', 'morgan motor', 'lotus cars', 'tvr griffith']);
+
+// Which entry a file name names. Returns { entry, candidates, score, words,
+// fileNumber }: entry is null when nothing matches or when several entries
+// match equally and the file number is none of them (candidates then lists
+// them, so the caller can still choose).
+//
+// Scoring: the words of the name and of each title are weighted by how many
+// titles share them (a make shared by six entries counts for a sixth of a model
+// name that is in one). A title is a candidate when the shared words make up
+// at least 0.6 of the title's words or of the name's words — so "Range Rover
+// Evoque Cabriolet" matches "Range Rover Evoque Convertible", and a name with
+// extra words ("BMW X6 front three quarter") still matches "BMW X6" — and when
+// at least one shared word is a distinctive one, not just the make: "Aston
+// Martin V12 Speedster" does not match "Aston Martin Cygnet", "Mercury Lynx"
+// does not match "Mercury Bobcat". Make words are the title's first word, or
+// the first two for a two-word make (ENTRY_MAKES).
+function matchEntry(file, entries) {
+  const list = entryTitleList(entries);
+  const words = nameWords(file);
+  const fileNumber = entryFromName(file);
+  const none = { entry: null, candidates: [], score: 0, words, fileNumber };
+  if (!words.length || !list.length) return none;
+
+  const titleTokens = list.map(e => entryTokens(e.name));
+  const df = {};
+  titleTokens.forEach(ts => ts.forEach(t => { df[t] = (df[t] || 0) + 1; }));
+  const weight = t => 1 / (df[t] || 1);
+  const sum = ts => ts.reduce((a, t) => a + weight(t), 0);
+
+  // Two-word makes also include any pair that starts two or more titles
+  // ("Cadillac Escalade" at 5 and 91 — harmless, "ESV" is still distinctive)
+  const pairs = {};
+  titleTokens.forEach(ts => {
+    if (ts.length >= 2) { const k = ts[0] + ' ' + ts[1]; pairs[k] = (pairs[k] || 0) + 1; }
+  });
+  const distinctive = ts => {
+    const pair = ts.length >= 2 ? ts[0] + ' ' + ts[1] : '';
+    const make = pair && (ENTRY_MAKES.has(pair) || pairs[pair] > 1) ? 2 : 1;
+    const rest = ts.slice(make);
+    return rest.length ? rest : ts;
+  };
+
+  const fileSum = sum(words);
+  const scored = list.map((e, i) => {
+    const tt = titleTokens[i];
+    if (!tt.length) return null;
+    const common = tt.filter(t => words.includes(t));
+    if (!common.length) return null;
+    const dist = distinctive(tt);
+    if (!common.some(t => dist.includes(t))) return null;
+    const cw = sum(common);
+    const relTitle = cw / sum(tt), relFile = cw / fileSum;
+    const max = Math.max(relTitle, relFile);
+    return max >= ENTRY_MATCH_THRESHOLD ? { number: e.number, max, both: relTitle + relFile } : null;
+  }).filter(Boolean).sort((a, b) => b.max - a.max || b.both - a.both);
+  if (!scored.length) return none;
+
+  const close = (a, b) => Math.abs(a - b) < 1e-9;
+  const top = scored.filter(s => close(s.max, scored[0].max) && close(s.both, scored[0].both));
+  const candidates = top.map(s => s.number);
+  if (top.length === 1) return { entry: candidates[0], candidates, score: top[0].max, words, fileNumber };
+  const byNumber = candidates.includes(fileNumber) ? fileNumber : null;
+  return { entry: byNumber, candidates, score: top[0].max, words, fileNumber };
+}
+
+// Decide an entry for every picture of an article.
+//   files: [{ name, ai }]  ai: the model's reading of the picture (entry number
+//          or null), used last.
+//   opts.preferLast: when a name fits two entries equally and nothing decides,
+//          take the later one (an update: the earlier article's picture takes
+//          the first occurrence of a repeated title).
+// Returns [{ name, entry, by: 'name'|'number'|'ai'|null, fileNumber, nameEntry,
+//          candidates, conflict }]. conflict: the file number says another entry.
+//
+// The file numbers are trusted as entry numbers only when the pictures whose
+// names match an entry mostly agree with their numbers. Then a disagreeing one
+// keeps its number — "10 - Renault 4.jpg" was chosen for entry 10 although a
+// Renault 4 is also entry 51 (KNOWN-ISSUES 11) — and the editor is told. When
+// they mostly disagree (99305: a running number), the name wins everywhere and
+// a name that matches nothing is left unplaced rather than put at its number.
+function decideEntries(files, entries, opts = {}) {
+  const list = entryTitleList(entries);
+  const count = list.reduce((m, e) => Math.max(m, e.number || 0), 0);
+  const read = files.map(f => ({ f, m: matchEntry(f.name, list) }));
+  const judged = read.filter(x => x.m.fileNumber != null && x.m.entry != null);
+  const agree = judged.filter(x => x.m.fileNumber === x.m.entry).length;
+  const numbersTrusted = agree >= judged.length - agree;
+  const inRange = n => n != null && n >= 1 && (!count || n <= count);
+
+  const out = read.map(({ f, m }) => {
+    const n = m.fileNumber;
+    const r = { name: f.name, entry: null, by: null, fileNumber: n, nameEntry: m.entry, candidates: m.candidates, conflict: false };
+    if (m.entry != null) {
+      if (n != null && n !== m.entry && numbersTrusted && inRange(n)) { r.entry = n; r.by = 'number'; r.conflict = true; }
+      else { r.entry = m.entry; r.by = 'name'; r.conflict = n != null && n !== m.entry; }
+    } else if (m.candidates.length > 1) {
+      r.pending = true; // settled below, once the sure ones have claimed theirs
+    } else if (numbersTrusted && inRange(n)) {
+      r.entry = n; r.by = 'number';
+    } else if (f.ai != null && String(f.ai).match(/\d+/)) {
+      r.entry = Number(String(f.ai).match(/\d+/)[0]); r.by = 'ai';
+    }
+    return r;
+  });
+  const claimed = new Set(out.filter(r => r.entry != null).map(r => r.entry));
+  out.forEach(r => {
+    if (!r.pending) return;
+    delete r.pending;
+    const free = r.candidates.filter(c => !claimed.has(c));
+    const pick = free.length ? (opts.preferLast ? free[free.length - 1] : free[0]) : null;
+    if (pick == null) return;
+    r.entry = pick; r.by = 'name'; claimed.add(pick);
+    r.conflict = r.fileNumber != null && r.fileNumber !== pick;
+  });
+  return out;
+}
+
+// ─── Pictures from the article this one updates ───────────────────────────
+// The image frames of a digital article, each with the normalised title of the
+// entry below it: [{ index, header, key, id }] (id: the placed image, or null).
+function frameTitles(digital) {
+  const content = (digital && digital.data && digital.data.content) || [];
+  const out = [];
+  content.forEach((c, i) => {
+    if (c.identifier !== 'image' && c.identifier !== 'header-image') return;
+    const title = content.slice(i + 1).find(x => x.identifier === 'title');
+    const text = title ? opsText((title.content && title.content.text) || []).replace(/^\s*0*\d+[.)]?\s*/, '') : '';
+    const img = c.content && c.content.image;
+    out.push({ index: i, header: c.identifier === 'header-image', key: entryTokens(text).join(' '), id: img && img.id ? String(img.id) : null });
+  });
+  return out;
+}
+
+// What an earlier digital article has in its frames: { header, byTitle: { key: [ids] } }.
+function previousPictures(digital) {
+  const byTitle = {};
+  let header = null;
+  frameTitles(digital).forEach(f => {
+    if (!f.id) return;
+    if (f.header) { header = f.id; return; }
+    if (!f.key) return;
+    (byTitle[f.key] = byTitle[f.key] || []).push(f.id);
+  });
+  return { header, byTitle };
+}
+
+// Fill the frames of the new article that have no picture of their own from
+// the earlier article, by entry title. ids: the image id per frame (in frame
+// order) the new pictures gave, or null. New pictures win; a title that appears
+// twice gets the earlier article's picture at its first empty occurrence. The
+// header takes the earlier opener when nothing else did, unless that picture
+// sits in the frame directly below it. Returns { ids, reused }.
+function fillFromPrevious(digital, ids, previous) {
+  const frames = frameTitles(digital);
+  const out = frames.map((f, i) => (ids && ids[i]) || null);
+  if (!previous) return { ids: out, reused: 0 };
+  const spare = {};
+  Object.keys(previous.byTitle || {}).forEach(k => { spare[k] = previous.byTitle[k].slice(); });
+  let reused = 0;
+  frames.forEach((f, i) => {
+    if (out[i] || f.header || !f.key || !(spare[f.key] || []).length) return;
+    out[i] = spare[f.key].shift();
+    reused++;
+  });
+  const h = frames.findIndex(f => f.header);
+  if (h >= 0 && !out[h] && previous.header) {
+    const below = frames.findIndex((f, i) => i > h && !f.header);
+    if (below < 0 || out[below] !== previous.header) { out[h] = previous.header; reused++; }
+  }
+  return { ids: out, reused };
 }
 
 
@@ -2031,6 +2308,47 @@ function pullQuoteNotes(meta, prefix) {
       }).catch(function (e) {
         console.warn('[word-digital] Studio template ' + id + ' not used:', e.message);
         return builtIn({ id: String(id), error: e.message });
+      });
+    });
+  }
+
+  // ─── An earlier article this one updates ──────────────────────────────────
+  // The digital articles in the dossier, for the "Update of" list:
+  // [{ id, name }], newest first (highest id first), without the one being
+  // created (none yet). Never fatal: an empty list just hides the option.
+  function listDossierArticles(dossier) {
+    var dossierId = String(dossier.ID || dossier.Id);
+    return callServer('GetObjects', {
+      IDs: [dossierId], Lock: false, Rendition: 'none',
+      RequestInfo: ['Relations'], HaveVersions: null, Areas: null, EditionId: null,
+    }).then(function (res) {
+      var obj = res.Objects && res.Objects[0];
+      return ((obj && obj.Relations) || []).filter(function (r) {
+        var ci = r.ChildInfo || {};
+        return r.Type === 'Contained' && String(r.Parent) === dossierId && ci.Type === 'Article' && ci.Format === DIGITAL_MIME;
+      }).map(function (r) { return { id: String(r.Child), name: (r.ChildInfo && r.ChildInfo.Name) || String(r.Child) }; })
+        .sort(function (a, b) { return Number(b.id) - Number(a.id); });
+    }).catch(function (e) {
+      console.warn('[word-digital] dossier articles not listed:', e.message);
+      return [];
+    });
+  }
+
+  // The earlier article's JSON, and what sits in its frames (previousPictures
+  // in the engine): { id, name, pictures: { header, byTitle } }.
+  function loadPreviousArticle(id) {
+    return callServer('GetObjects', {
+      IDs: [String(id)], Lock: false, Rendition: 'native',
+      RequestInfo: ['MetaData'], HaveVersions: null, Areas: null, EditionId: null,
+    }).then(function (res) {
+      var obj = res.Objects && res.Objects[0];
+      var file = obj && (obj.Files || []).filter(function (f) { return f.FileUrl; })[0];
+      if (!file) throw new Error('Studio sent no file for article ' + id);
+      var name = (obj.MetaData && obj.MetaData.BasicMetaData && obj.MetaData.BasicMetaData.Name) || String(id);
+      return fetchTransferFile(file.FileUrl).then(function (text) {
+        var digital = JSON.parse(text);
+        if (!digital || !digital.data || !Array.isArray(digital.data.content)) throw new Error('not a digital article');
+        return { id: String(id), name: name, pictures: previousPictures(digital) };
       });
     });
   }
@@ -2417,7 +2735,11 @@ function pullQuoteNotes(meta, prefix) {
       credentials: 'omit',
       headers: Object.assign({ 'X-Proxy-Key': receiverKey() }, opts.headers || {}),
     }).then(function (r) {
-      if (r.status === 401) throw new Error('The receiver refused the key — check it and try again.');
+      if (r.status === 401) {
+        var refused = new Error('The receiver refused the key — check it and try again.');
+        refused.status = 401;
+        throw refused;
+      }
       if (!r.ok) {
         // The receiver explains itself in { error }; show that, not a bare status.
         return r.json().then(function (j) { return j && j.error; }, function () { return null; }).then(function (why) {
@@ -2601,37 +2923,49 @@ function pullQuoteNotes(meta, prefix) {
     return notes;
   }
 
-  // Which numbered entry a bundle image shows: the AI's match first, then a
-  // filename like "15-F90.jpg" or "15.jpg". Camera names such as
-  // "03.02.2026-Geely…" are not read as entry 3 (digit after the separator).
-  function entryOfImage(im, bundle) {
-    // The number the desk put on the file name comes first: "10 - Renault
-    // 4.jpg" was chosen for entry 10 even though a Renault 4 is also entry 51.
-    // The AI's reading of the picture is used only when the name has no number.
-    var fromName = entryFromFileName(im.name);
-    if (fromName != null) return fromName;
-    var r = rankedFor(im.name, bundle);
-    var fromAi = r && r.entry != null && String(r.entry).match(/\d+/);
-    return fromAi ? Number(fromAi[0]) : null;
-  }
-  function entryFromFileName(name) {
-    var m = String(name || '').match(/^0*(\d{1,3})(?:[\s._-]+(?!\d)|\.[a-z]+$)/i);
-    return m ? Number(m[1]) : null;
+  // Which numbered entry each bundle picture belongs to: decideEntries in the
+  // engine (the words of the file name first; the number only where the
+  // numbering is shown to be the entry numbering; the AI's reading of the
+  // picture last). images: orderedBundleImages; urls: their receiver URLs in
+  // the same order; entries: the parsed entries. preferLast: an update of an
+  // earlier article, whose picture takes the first of a repeated title.
+  // Returns { byUrl: {url: entry}, heroUrl, heroCandidates: [url], decisions }.
+  function bundlePlacement(bundle, images, urls, entries, preferLast) {
+    var decisions = decideEntries(images.map(function (im) {
+      var r = rankedFor(im.name, bundle);
+      // The receiver keeps the model's own reading as aiEntry (entry is its
+      // decision); older bundles have aiEntry only when the two differed.
+      var ai = r ? (r.aiEntry !== undefined ? r.aiEntry : r.entry) : null;
+      return { name: im.name, ai: ai };
+    }), entries, { preferLast: !!preferLast });
+    var placement = { byUrl: {}, heroUrl: null, heroCandidates: [], decisions: decisions };
+    images.forEach(function (im, i) {
+      var d = decisions[i];
+      placement.byUrl[urls[i]] = d.entry;
+      // A picture with no number and no name match may be the opener
+      if (d.entry == null && d.fileNumber == null) placement.heroCandidates.push(urls[i]);
+      if (bundle.selection && bundle.selection.hero === im.name) placement.heroUrl = urls[i];
+    });
+    return placement;
   }
   function rankedFor(name, bundle) {
     return bundle.selection && (bundle.selection.ranked || []).filter(function (x) { return x.file === name; })[0];
   }
-  // Pictures where the file name says one entry and the AI saw another. The
-  // name wins; the editor is told, on that entry, what the AI thought.
-  function numberConflictNotes(bundle) {
-    if (!bundle || !bundle.selection) return [];
-    return (bundle.selection.ranked || []).map(function (r) {
-      var n = entryFromFileName(r.file);
-      var aiRaw = r.aiEntry != null ? r.aiEntry : r.entry;
-      var ai = aiRaw != null && String(aiRaw).match(/\d+/);
-      if (n == null || !ai || Number(ai[0]) === n) return null;
-      return { anchor: { entry: n }, text: 'File name says entry ' + n + '; AI thinks entry ' + Number(ai[0]) + '. Check the picture.' };
-    }).filter(Boolean);
+  // What the placement decided that the editor should know: a picture whose
+  // file number says another entry (on the entry it went to), and the pictures
+  // that matched no entry and stayed in the Dossier (one note on the headline).
+  function placementNotes(placement) {
+    var decisions = (placement && placement.decisions) || [];
+    var notes = decisions.filter(function (d) { return d.conflict && d.entry != null; }).map(function (d) {
+      return { anchor: { entry: d.entry }, text: d.by === 'number'
+        ? 'File number ' + d.fileNumber + ' kept; the name "' + brief(d.name, 40) + '" reads as entry ' + d.nameEntry + '. Check the picture.'
+        : 'Placed by its name: "' + brief(d.name, 40) + '". Its number says entry ' + d.fileNumber + '. Check the picture.' };
+    });
+    var unplaced = decisions.filter(function (d) { return d.entry == null && d.fileNumber != null; }).map(function (d) { return d.name; });
+    if (unplaced.length) {
+      notes.push({ anchor: {}, text: 'Not placed, no entry matches the name (in the Dossier): ' + unplaced.join(', ') });
+    }
+    return notes;
   }
 
   // Crosshead articles (first drives, Q&As): a picture frame above every
@@ -2654,6 +2988,20 @@ function pullQuoteNotes(meta, prefix) {
   // to the section on the engine note, cornering to handling — came in at
   // 0.5–0.6.
   var SECTION_CONFIDENCE = 0.5;
+  // Pictures named for the sections (Benn, 2026-11-30, "Every old-school
+  // off-roader on sale right now": 33 cars under bold names and no count in
+  // the headline, so read as a crosshead article; the rules above put the
+  // first two uploads in the header and the closing frame and gave the first
+  // car no frame). When half or more of the pictures name a section by the
+  // words of their file name, the article is a list in all but its type:
+  //   - a frame above every item, the first included; section headings (Word
+  //     headings over the items) get none;
+  //   - each frame takes the picture named for it; the AI's section matches
+  //     fill what the names leave;
+  //   - the opener is the AI's pick and may repeat an item's picture (placed
+  //     twice), but never the first item's, which sits directly below it;
+  //     nothing is taken from the upload order;
+  //   - no closing picture.
   function sectionPictures(entries, bundle) {
     var sel = (bundle && bundle.selection) || {};
     var images = orderedBundleImages(bundle || {});
@@ -2664,43 +3012,77 @@ function pullQuoteNotes(meta, prefix) {
       var im = images.filter(function (x) { return x.name === name; })[0];
       return im ? bundleFileUrl(bundle, im.file) : null;
     };
+    // Items a file name can name: the crossheads that are not section headings
+    var items = heads.filter(function (e) { return !isSectionHeading(e, entries); });
+    var byName = {};
+    images.forEach(function (im) {
+      var m = matchEntry(im.name, items);
+      var item = m.entry != null ? items[m.entry - 1] : null;
+      if (!item || byName[norm(item.crosshead)] || !urlOf(im.name)) return;
+      byName[norm(item.crosshead)] = im.name;
+    });
+    var namedCount = Object.keys(byName).length;
+    var named = namedCount >= 2 && namedCount * 2 >= images.length;
+
     var taken = {};
-    images.slice(0, 2).forEach(function (im) { taken[im.name] = true; });
+    if (!named) images.slice(0, 2).forEach(function (im) { taken[im.name] = true; });
+    var chosen = {};
+    Object.keys(byName).forEach(function (k) { chosen[k] = { file: byName[k], byName: true }; taken[byName[k]] = true; });
 
     var out = entries.map(function (e) { return Object.assign({}, e, { bodyParts: (e.bodyParts || []).slice() }); });
     var notes = [];
-    var filled = 0, frames = 0;
+    var filled = 0, frames = 0, lead = [];
     // Best matches first, so a picture goes to the section it fits most surely
     var claims = (sel.placements || []).filter(function (p) {
       return p.section && p.confidence >= SECTION_CONFIDENCE && urlOf(p.file);
     }).sort(function (a, b) { return b.confidence - a.confidence; });
-    var chosen = {};
     claims.forEach(function (p) {
       var k = norm(p.section);
       if (taken[p.file] || chosen[k]) return;
       chosen[k] = p; taken[p.file] = true;
     });
     out.forEach(function (e, i) {
-      if (!e.crosshead || i === 0 || entries[i] === heads[0]) return;
-      // The frame above crosshead i is the last thing in the section before it
+      if (!e.crosshead) return;
+      if (named ? isSectionHeading(e, entries) : (i === 0 || entries[i] === heads[0])) return;
       var best = chosen[norm(e.crosshead)];
-      out[i - 1].bodyParts.push({ picture: best ? urlOf(best.file) : PICTURE_EMPTY });
+      var frame = { picture: best ? urlOf(best.file) : PICTURE_EMPTY };
+      // The frame above crosshead i is the last thing in the section before
+      // it; above the very first crosshead it opens the copy (lead).
+      if (i === 0) lead.push(frame); else out[i - 1].bodyParts.push(frame);
       frames++;
       if (!best) return;
       filled++;
-      notes.push({ anchor: { crosshead: e.crosshead }, text: AI_PREFIX + 'picture above chosen for this section' + (best.reason ? ' — ' + brief(best.reason, 80) : '') });
+      if (best.byName) return; // placed by its file name, which says so itself
+      // The file name is the editor's cross-check (Benn, 2026-11-30): a
+      // numbered, named file says where it belongs without taking the AI's word.
+      notes.push({ anchor: { crosshead: e.crosshead }, text: AI_PREFIX + 'picture above chosen for this section: ' + best.file + (best.reason ? ' — ' + brief(best.reason, 80) : '') });
     });
     // A picture matched to the first section has no frame; un-take it
     var first = chosen[norm(heads[0].crosshead)];
-    if (first) delete taken[first.file];
+    if (first && !named) delete taken[first.file];
+    // The opener of a named list: the AI's pick, unless it is the first
+    // item's picture (openerNote then says so and the header stays empty).
+    var header = null;
+    if (named && sel.hero && urlOf(sel.hero) && (!items[0] || byName[norm(items[0].crosshead)] !== sel.hero)) {
+      header = urlOf(sel.hero);
+      taken[sel.hero] = true;
+    }
 
     var left = images.filter(function (im) { return !taken[im.name]; }).length;
     if (frames) {
       notes.push({ anchor: {}, text: 'Frames: ' + filled + ' of ' + frames + ' filled.' +
+        (named ? ' ' + namedCount + ' placed by file name.' : '') +
         (frames - filled ? ' Fill or delete the empty ones.' : '') +
         (left ? ' ' + left + ' spare picture' + (left === 1 ? '' : 's') + ' in the Dossier.' : '') });
     }
-    return { entries: out, notes: notes, frames: frames, filled: filled };
+    return { entries: out, notes: notes, frames: frames, filled: filled, named: named, lead: lead, header: header };
+  }
+
+  // A crosshead article placed by picture name (sectionPictures): the header
+  // is the only fixed frame, and takes the opener when there is one.
+  function namedSlots(created, headerUrl) {
+    var hero = headerUrl ? created.filter(function (c) { return c.url === headerUrl; })[0] : null;
+    return [hero ? hero.id : null];
   }
 
   // Image object ids per frame, in frame order (null = leave empty).
@@ -2749,8 +3131,11 @@ function pullQuoteNotes(meta, prefix) {
         return (firstEntryId && c.id === firstEntryId) ||
                (firstEntrySlot && placement.byUrl[c.url] === firstEntrySlot.entry);
       };
+      var mayOpen = function (c) {
+        return placement.heroCandidates ? placement.heroCandidates.indexOf(c.url) !== -1 : placement.byUrl[c.url] == null;
+      };
       var hero = created.filter(function (c) { return c.url === placement.heroUrl && !directlyBelow(c); })[0] ||
-                 created.filter(function (c) { return placement.byUrl[c.url] == null && !used[c.url]; })[0];
+                 created.filter(function (c) { return mayOpen(c) && !used[c.url]; })[0];
       if (hero) out[headerIdx] = hero.id;
     }
     return out; // pictures without a matching frame stay in the Dossier only
@@ -2759,14 +3144,16 @@ function pullQuoteNotes(meta, prefix) {
   // What actually went in the header, said after placement so the comment can
   // never contradict the article: the AI's pick and why, or why its pick was
   // not used. An empty header gets its own note from pictureNotes.
-  function openerNote(digital, created, bundle) {
+  function openerNote(digital, created, bundle, previous) {
     var sel = bundle && bundle.selection;
     var header = (digital.data.content || []).filter(function (c) { return c.identifier === 'header-image'; })[0];
     var placedId = header && header.content && header.content.image && header.content.image.id;
     var nameOf = function (url) { return decodeURIComponent(String(url).split('/').pop()); };
-    var total = bundle ? (bundle.images || []).length : created.length;
     if (placedId) {
       var c = created.filter(function (x) { return String(x.id) === String(placedId); })[0];
+      if (!c && previous && String(previous.pictures.header) === String(placedId)) {
+        return { anchor: {}, text: 'Opener: the one from “' + brief(previous.name, 50) + '”.' };
+      }
       var name = c ? nameOf(c.url) : String(placedId);
       var why = sel && sel.hero === name && sel.heroReason ? ' — ' + brief(sel.heroReason, 80) : '';
       return { anchor: {}, text: 'Opener' + (why ? ' (AI)' : '') + ': ' + name + why };
@@ -2779,7 +3166,7 @@ function pullQuoteNotes(meta, prefix) {
 
   // Frames still empty after placement, with the chat's reason where known;
   // and frames the chat says were missing but that got a picture anyway.
-  function pictureNotes(digital, bundle) {
+  function pictureNotes(digital, bundle, placement) {
     var missing = (bundle && bundle.instructions && bundle.instructions.missing) || [];
     var notes = emptySlotNotes(digital, missing, TOOL_PREFIX);
     var frames = (digital.data.content || []).filter(function (c) {
@@ -2797,7 +3184,31 @@ function pullQuoteNotes(meta, prefix) {
       if (emptyEntries.indexOf(m.note) !== -1) return; // already said on the empty frame
       notes.push({ anchor: { entry: m.entry }, text: 'Chat says this picture was missing (' + brief(m.note, 60) + '). Check it.' });
     });
-    return notes.concat(numberConflictNotes(bundle));
+    return notes.concat(placementNotes(placement));
+  }
+
+  // Pictures the AI saw a watermark on (selection.watermarked: a stock-agency
+  // stamp, a credit printed over the picture): a note on every frame holding
+  // one, or on the headline when it was not placed (Benn, 2026-11-30, a Getty
+  // preview on a Williams FW28).
+  function watermarkNotes(digital, created, bundle) {
+    var marks = (bundle && bundle.selection && bundle.selection.watermarked) || [];
+    if (!marks.length) return [];
+    var nameOf = function (url) { return decodeURIComponent(String(url).split('/').pop()); };
+    var content = digital.data.content || [];
+    var notes = [];
+    marks.forEach(function (w) {
+      var c = created.filter(function (x) { return nameOf(x.url) === w.file; })[0];
+      var text = 'Watermarked (' + brief(w.mark, 40) + '): ' + w.file + '. Replace before publishing.';
+      var at = [];
+      content.forEach(function (comp, i) {
+        var img = comp.content && comp.content.image;
+        if (c && img && String(img.id) === String(c.id)) at.push(i);
+      });
+      if (!at.length) { notes.push({ anchor: {}, text: text + ' It is in the Dossier, not placed.' }); return; }
+      at.forEach(function (i) { notes.push({ anchor: { index: i }, text: text }); });
+    });
+    return notes;
   }
 
   // ─── Shared converter UI ───────────────────────────────────────────────────
@@ -2883,7 +3294,7 @@ function pullQuoteNotes(meta, prefix) {
   var cssInjected = false;
   // Build id, replaced by build-plugin.js. Check it in Studio's console with
   // __wdVersion to confirm which build the browser actually loaded.
-  var PLUGIN_BUILD = '03b9dab9';
+  var PLUGIN_BUILD = 'f117559c';
   try {
     window.__wdVersion = PLUGIN_BUILD;
     console.info('[word-digital] plug-in build ' + PLUGIN_BUILD);
@@ -3016,11 +3427,17 @@ function pullQuoteNotes(meta, prefix) {
       '    <details class="wdab-more wdab-hidden" style="margin-top:8px" id="' + p + '-docx-key-row"><summary>Receiver key</summary>' +
       '      <input type="password" id="' + p + '-docx-key" autocomplete="off" style="margin-top:6px">' +
       '    </details>' +
+      '    <div class="wdab-wa-info wdab-hidden" id="' + p + '-docx-key-note"></div>' +
       '    <div class="wdab-wa-info wdab-hidden" id="' + p + '-docx-info"></div>' +
       '  </div>' +
       '  <div class="wdab-row wdab-hidden" id="' + p + '-url-row">' +
       '    <label for="' + p + '-url">TopGear article URL</label>' +
       '    <input type="url" id="' + p + '-url" placeholder="https://www.topgear.com/…">' +
+      '  </div>' +
+      '  <div class="wdab-row wdab-hidden" id="' + p + '-update-row">' +
+      '    <label for="' + p + '-update">Update of an earlier article</label>' +
+      '    <select id="' + p + '-update"><option value="">No — a new article</option></select>' +
+      '    <p class="wdab-note">Entries that get no new picture take the picture the earlier article has for the same entry name.</p>' +
       '  </div>' +
       '  <div class="wdab-row">' +
       '    <label for="' + p + '-type">Article template</label>' +
@@ -3050,6 +3467,9 @@ function pullQuoteNotes(meta, prefix) {
       '  <div class="wdab-row wdab-hidden" id="' + p + '-images-row">' +
       '    <label><input type="checkbox" id="' + p + '-images-add" checked> <span id="' + p + '-images-label"></span></label>' +
       '    <p class="wdab-note" id="' + p + '-images-progress"></p>' +
+      '  </div>' +
+      '  <div class="wdab-row wdab-hidden" id="' + p + '-update-info-row">' +
+      '    <p class="wdab-note" id="' + p + '-update-info"></p>' +
       '  </div>' +
       '  <div class="wdab-row">' +
       '    <label><input type="checkbox" id="' + p + '-comments-add" checked> <span>Add comments for missing pictures and things to check</span></label>' +
@@ -3117,11 +3537,38 @@ function pullQuoteNotes(meta, prefix) {
     $('docx-key-row').open = !receiverKey();
     function syncDocxFetch() { $('docx-key-row').classList.toggle('wdab-hidden', !$('docx-fetch').checked); }
     $('docx-fetch').addEventListener('change', syncDocxFetch);
+    // The stored key is tried against the receiver as soon as the dialog opens,
+    // so a stale key is found now — box unticked, key field open — and not when
+    // the document is sent (KNOWN-ISSUES §18: 99343 was built without its
+    // pictures because the browser held an old key and the refusal was only a
+    // note). A receiver that cannot be reached is left alone: the upload says so.
+    function showKeyNote(html) {
+      $('docx-key-note').innerHTML = html;
+      $('docx-key-note').classList.toggle('wdab-hidden', !html);
+    }
+    function checkReceiverKey() {
+      if (!SERVER.receiverWrites || !receiverKey()) return Promise.resolve(false);
+      return receiverFetch('/bundles?all=1')
+        .then(function () { showKeyNote(''); return true; })
+        .catch(function (e) {
+          if (e.status !== 401) return null;
+          $('docx-fetch').checked = false; syncDocxFetch();
+          $('docx-key-row').open = true;
+          showKeyNote('<div><strong>The receiver refused the stored key.</strong> Enter the current key to fetch the pictures; without it the document is converted without them.</div>');
+          return false;
+        });
+    }
     $('docx-key').addEventListener('change', function () {
       setReceiverKey($('docx-key').value.trim());
       $('wa-key').value = receiverKey();
+      showKeyNote('');
+      if (!receiverKey()) return;
+      // A new key is meant for fetching: tick the box again and try it now.
+      $('docx-fetch').checked = true; syncDocxFetch();
+      checkReceiverKey();
     });
     syncDocxFetch();
+    checkReceiverKey();
 
     $('source').addEventListener('change', function () {
       var src = $('source').value;
@@ -3287,6 +3734,8 @@ function pullQuoteNotes(meta, prefix) {
       state.fetchImage = null;
       state.bundleKey = null;
       state.placement = null;
+      state.bundleImages = null;
+      state.previous = null;
       var type = $('type').value;
       $('parse').disabled = true;
       // Imported before, or held back as built by hand: fetch the pictures and
@@ -3323,11 +3772,10 @@ function pullQuoteNotes(meta, prefix) {
       function useBundle(bundle) {
         var ordered = orderedBundleImages(bundle);
         state.imageUrls = ordered.map(function (im) { return bundleFileUrl(bundle, im.file); });
-        state.placement = { byUrl: {}, heroUrl: null };
-        ordered.forEach(function (im, i) {
-          state.placement.byUrl[state.imageUrls[i]] = entryOfImage(im, bundle);
-          if (bundle.selection && bundle.selection.hero === im.name) state.placement.heroUrl = state.imageUrls[i];
-        });
+        // Which entry each picture goes to needs the entry titles, so the
+        // placement is worked out once the document has been parsed (below).
+        state.placement = null;
+        state.bundleImages = ordered;
         state.fetchImage = fetchFromReceiver;
         state.bundleKey = bundle.key;
         state.uploadedFilename = bundle.name;
@@ -3379,8 +3827,9 @@ function pullQuoteNotes(meta, prefix) {
       } else {
         // Optionally send the doc to the receiver first: it fetches the Dropbox
         // pictures the doc links to, resizes them and runs the AI checks, as it
-        // does for a WhatsApp article. If that fails the doc is still parsed
-        // here, without pictures, and the reason is shown — nothing is lost.
+        // does for a WhatsApp article. If that fails the import stops with the
+        // reason: going on without pictures is the editor's choice (untick the
+        // box), never the plug-in's (KNOWN-ISSUES §18).
         var viaReceiver = $('docx-fetch').checked;
         if (viaReceiver && !receiverKey()) {
           showParseError('Enter the receiver key to fetch pictures, or untick the box.');
@@ -3395,17 +3844,19 @@ function pullQuoteNotes(meta, prefix) {
             : receiverFetch('/docs?name=' + encodeURIComponent(file.name) + (fresh ? '&fresh=1' : ''), {
                 method: 'POST', body: buf, headers: { 'Content-Type': 'application/octet-stream' },
               }).then(function (r) { return r.json(); })
-                .catch(function (e) { return { failed: e.message }; });
+                .catch(function (e) {
+                  var failed = new Error(e.message);
+                  failed.pictures = true;
+                  failed.status = e.status;
+                  throw failed;
+                });
           return Promise.all([loadMammoth(), fromReceiver]).then(function (x) {
             load.start('doc');
             var bundle = x[1];
             state.imageUrls = [];
             state.uploadedFilename = file.name.replace(/\.docx$/i, '');
             $('docx-info').classList.add('wdab-hidden');
-            if (bundle && bundle.failed) {
-              $('docx-info').innerHTML = '<div><strong>Pictures were not fetched.</strong> ' + esc(bundle.failed) + ' The document has been converted without them.</div>';
-              $('docx-info').classList.remove('wdab-hidden');
-            } else if (bundle) {
+            if (bundle) {
               state.bundle = bundle;
               useBundle(bundle);
               $('docx-info').innerHTML = bundleInfoHtml(bundle) +
@@ -3419,9 +3870,30 @@ function pullQuoteNotes(meta, prefix) {
         }).then(function (result) { return parseDocHtml(result.value); });
       }
 
-      pipeline
-        .then(function (parsed) {
+      // An update of an earlier article in this Dossier: its pictures fill the
+      // entries that get no new picture. Read alongside the document.
+      var previousId = $('update') ? $('update').value : '';
+      var previousName = function () {
+        var s = $('update');
+        return s && s.selectedIndex >= 0 ? s.options[s.selectedIndex].text : String(previousId);
+      };
+      var previousStep = previousId
+        ? loadPreviousArticle(previousId).catch(function (e) {
+            console.warn('[word-digital] earlier article ' + previousId + ' not read:', e.message);
+            return { id: previousId, name: previousName(), pictures: null, error: e.message };
+          })
+        : Promise.resolve(null);
+
+      Promise.all([pipeline, previousStep])
+        .then(function (both) {
+          var parsed = both[0];
+          state.previous = both[1];
           state.parsedData = { meta: parsed.meta, entries: parsed.entries, type: type };
+          // Pictures from the receiver: now that the entry titles are known,
+          // decide which entry each one belongs to.
+          if (state.bundle && state.bundleImages && state.fetchImage && type !== 'crosshead') {
+            state.placement = bundlePlacement(state.bundle, state.bundleImages, state.imageUrls, parsed.entries, !!state.previous);
+          }
 
           $('feed').value = parsed.meta.feedHeadline;
           $('feed-row').classList.toggle('wdab-hidden', !parsed.meta.feedHeadline);
@@ -3461,6 +3933,26 @@ function pullQuoteNotes(meta, prefix) {
             $('images-progress').textContent = note;
           }
 
+          // An update: how many frames the earlier article will fill, worked
+          // out on the built-in template the way the Check stage counts frames.
+          var prev = state.previous;
+          $('update-info-row').classList.toggle('wdab-hidden', !prev);
+          if (prev) {
+            if (!prev.pictures) {
+              $('update-info').textContent = 'The pictures of “' + prev.name + '” could not be read: ' + prev.error;
+            } else {
+              var k = 0;
+              try {
+                var td = deepClone(TEMPLATES[type]);
+                var dd = type === 'crosshead' ? buildCrosshead(td, parsed.meta, parsed.entries) : buildNumbered(td, parsed.meta, parsed.entries, type);
+                // The new pictures are not created yet, so count against empty frames
+                k = fillFromPrevious(dd, null, prev.pictures).reused;
+              } catch (e) { k = 0; }
+              $('update-info').textContent = 'Update of “' + prev.name + '”: ' + k + ' of its pictures match an entry name here' +
+                (k ? ' and will fill the frames that get no new picture.' : '.');
+            }
+          }
+
           $('count').textContent = parsed.entries.filter(function (e) { return !e.section; }).length;
           $('entries').innerHTML = parsed.entries.slice(0, 60).map(function (e, i) {
             return type === 'crosshead'
@@ -3476,7 +3968,17 @@ function pullQuoteNotes(meta, prefix) {
         })
         .catch(function (err) {
           load.fail(brief(err.message, 140));
-          $('parse-error').textContent = (source === 'docx' ? 'Could not read the document: ' : '') + err.message;
+          var msg;
+          if (err.pictures) {
+            // The receiver refused or failed: nothing was built. The editor
+            // either fixes the key or unticks the box to go on without pictures.
+            msg = 'Pictures were not fetched: ' + err.message +
+              ' Fix the receiver key and read the document again, or untick “Fetch the linked pictures” to build the article without pictures.';
+            if (err.status === 401) { $('docx-key-row').open = true; $('docx-fetch').checked = true; syncDocxFetch(); }
+          } else {
+            msg = (source === 'docx' ? 'Could not read the document: ' : '') + err.message;
+          }
+          $('parse-error').textContent = msg;
           $('parse-error').style.display = 'block';
         })
         .then(function () {
@@ -3519,24 +4021,48 @@ function pullQuoteNotes(meta, prefix) {
           // section go under that section; the rest become a gallery.
           var sectioned = created && state.bundleKey && state.parsedData.type === 'crosshead'
             ? sectionPictures(state.parsedData.entries, state.bundle) : null;
+          // Placed by picture name: the first item's frame opens the copy,
+          // and the closing frame is dropped.
+          var named = !!(sectioned && sectioned.named);
+          var crossMeta = meta;
+          if (named) {
+            var introParts = meta.introParts && meta.introParts.length ? meta.introParts
+              : meta.intro ? [mkPart([{ insert: meta.intro }], false)] : [];
+            crossMeta = Object.assign({}, meta, { introParts: introParts.concat(sectioned.lead), closingPicture: false });
+          }
           var d = state.parsedData.type === 'crosshead'
-            ? buildCrosshead(template, meta, sectioned ? sectioned.entries : state.parsedData.entries)
+            ? buildCrosshead(template, crossMeta, sectioned ? sectioned.entries : state.parsedData.entries)
             : buildNumbered(template, meta, state.parsedData.entries, state.parsedData.type);
-          var placed = applyImageIds(d, created ? assignSlots(d, created, state.placement) : null);
+          var ids = !created ? null : named ? namedSlots(created, sectioned.header) : assignSlots(d, created, state.placement);
+          // An update: the earlier article's pictures fill the frames the new
+          // pictures left empty, by entry title. Their objects are already in
+          // this Dossier, so the article can reference them like the new ones.
+          var previous = state.previous && state.previous.pictures ? state.previous : null;
+          var fromPrevious = previous ? fillFromPrevious(d, ids, previous.pictures) : { ids: ids, reused: 0 };
+          var placed = applyImageIds(d, fromPrevious.ids);
+          placed.reused = fromPrevious.reused;
+          placed.previousName = previous ? previous.name : null;
           // Web galleries → slideshows, pointing at the pictures just created
           placed.galleries = placeGalleries(placed.digital, created);
           placed.comments = 0;
           if ($('comments-add') && $('comments-add').checked) {
             var bundle = state.bundleKey ? state.bundle : null;
             // Frame notes only when pictures were expected (WhatsApp or a web
-            // article); a plain Word import has its pictures added by hand later.
-            var expectPictures = !!bundle || (state.imageUrls || []).length > 0;
-            var opener = expectPictures && created && created.length ? openerNote(placed.digital, created, bundle) : null;
+            // article, or an update); a plain Word import has its pictures added by hand later.
+            var expectPictures = !!bundle || (state.imageUrls || []).length > 0 || !!previous;
+            var opener = expectPictures && ((created && created.length) || previous) ? openerNote(placed.digital, created || [], bundle, previous) : null;
+            var reusedNote = previous
+              ? [{ anchor: {}, text: 'From “' + brief(previous.name, 50) + '”: ' + placed.reused + ' picture' + (placed.reused === 1 ? '' : 's') + ' reused for entries with no new picture.' }]
+              : state.previous && state.previous.error
+                ? [{ anchor: {}, text: 'Pictures of “' + brief(state.previous.name, 50) + '” not reused: ' + brief(state.previous.error, 80) }]
+                : [];
             var notes = flaggedNotes(pm, TOOL_PREFIX)
               .concat(pullQuoteNotes(pm, TOOL_PREFIX))
               .concat(bundle ? bundleNotes(bundle) : [])
               .concat(opener ? [opener] : [])
-              .concat(expectPictures ? pictureNotes(placed.digital, bundle) : [])
+              .concat(reusedNote)
+              .concat(expectPictures ? pictureNotes(placed.digital, bundle, state.placement) : [])
+              .concat(expectPictures ? watermarkNotes(placed.digital, created || [], bundle) : [])
               .concat(sectioned ? sectioned.notes : []);
             var withComments = addComments(placed.digital, notes, currentUserId());
             placed.digital = withComments.digital;
@@ -3594,6 +4120,20 @@ function pullQuoteNotes(meta, prefix) {
             : 'so the article will be created without digital styles.');
         el.style.display = 'block';
       }).catch(function () { /* the warning is advisory; creation reports its own errors */ });
+
+      // The dossier's other digital articles, for "Update of an earlier
+      // article". Hidden while the list loads and when there is none.
+      listDossierArticles(dossier).then(function (articles) {
+        var sel = document.getElementById('wdabm-update');
+        var row = document.getElementById('wdabm-update-row');
+        if (!sel || !row || !articles.length) return;
+        articles.forEach(function (a) {
+          var o = document.createElement('option');
+          o.value = a.id; o.textContent = a.name + ' (' + a.id + ')';
+          sel.appendChild(o);
+        });
+        row.classList.remove('wdab-hidden');
+      });
 
       wireForm('wdabm', function (ctl) {
         if (busy) return;
@@ -3687,14 +4227,14 @@ function pullQuoteNotes(meta, prefix) {
             var created = images ? images.created.filter(function (c) { return c.id; }) : [];
             var built = result.build(created, tpl && tpl.template);
             return attempt(built.digital, 0).then(function (res) {
-              return { res: res, images: images, placed: built.filled, slots: built.slots, comments: built.comments };
+              return { res: res, images: images, placed: built.filled, slots: built.slots, comments: built.comments, reused: built.reused, previousName: built.previousName };
             });
           })
           .then(function (r) {
             var created = r.res && r.res.Objects && r.res.Objects[0];
             var bmd = created && created.MetaData && created.MetaData.BasicMetaData;
             var newName = bmd ? bmd.Name : name;
-            var out = { newName: newName, images: r.images, placed: r.placed, slots: r.slots, comments: r.comments };
+            var out = { newName: newName, images: r.images, placed: r.placed, slots: r.slots, comments: r.comments, reused: r.reused, previousName: r.previousName };
             if (!result.bundleKey || !SERVER.receiverWrites) return out;
             // Tell the receiver this bundle is in Studio so a re-export never
             // offers it again. Never fatal — the article already exists.
@@ -3714,7 +4254,7 @@ function pullQuoteNotes(meta, prefix) {
               if (im.fatal) msg += ' Images were not added: ' + esc(im.fatal);
               else {
                 msg += ' ' + im.created.length + ' image' + (im.created.length === 1 ? '' : 's') + ' added';
-                if (out.placed) msg += ' (' + out.placed + ' of ' + out.slots + ' slots filled)';
+                if (out.placed) msg += ' (' + out.placed + ' of ' + out.slots + ' slots filled' + (out.reused ? ', ' + out.reused + ' from “' + esc(out.previousName) + '”' : '') + ')';
                 if (im.failed.length) msg += ', ' + im.failed.length + ' failed';
                 msg += '.';
                 if (im.pending && im.pending.length) {
