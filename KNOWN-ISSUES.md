@@ -630,3 +630,43 @@ or deployed
 - **To ship:** commit both repos; `publish-plugin.sh dev`, prove on Discovery,
   `publish-plugin.sh promote` for the lab; `fly deploy --remote-only --ha=false`
   for the receiver.
+
+## 20. URL list: untitled "coming soon" items numbered on, their section heading and car names as copy; read-more links indented (FIXED, not yet published)
+
+**Reported:** 2026-12-01 (Benn, article 100426 "The 13 best electric hot
+hatches you can buy right now", from
+https://www.topgear.com/car-news/hot-hatch/best-electric-hot-hatches)
+**Status:** fixed in `index.html` and `plugin-shell.js`; checked in headless
+Chrome against the saved page data: the build now matches Benn's hand-fixed
+v0.27 component for component, and the extras' pictures land in their frames
+for both list directions. Not committed or published.
+
+- **What topgear.com sends.** The three items after the list have
+  `title: null`; the car name is an `<h3>` at the top of the item body, and
+  the first of them carries the section heading `<h2>What else is coming
+  soon?</h2>` above it. `parseListicleItems` read only `item.title`, so the
+  extras came out as entries "14 ", "15 ", "16 " with an empty name, the
+  section heading as their first paragraph and the car name as plain copy;
+  the Leapmotor's picture sat above the "14" title, so the section heading
+  ended up under the picture.
+- **Parser** (`parseListicleItems`): headings above an item's copy are read
+  first. An untitled item takes the last of them as its name and is marked
+  `unnumbered`; any heading left above that opens a section
+  (`entry.sectionBefore`, the same field the Word path uses). Only titled
+  items count for the numbering; extras are numbered on after the list
+  (`titled + 1 …`) so their pictures can still be matched.
+- **Builder** (`buildNumbered`): extras keep the document's order after every
+  numbered entry, in both directions, and their title is the name alone (as a
+  Type 4 item). A section heading inside a numbered list is now set as the
+  desk does it by hand (`pushSectionHeading`): the previous entry's separator
+  in variant 4, then the heading as a centred `title` — 100426 today, and the
+  pickup trucks' "RANGE EXTENDERS" (93132). Until now it was a plain
+  `crosshead`; this also changes Word-doc lists with headings (§11).
+- **Read-more links** (`bodyStyles`): a body paragraph that is only a
+  hyperlink ("Read the full review here") is set in body variant 1, without
+  the first-line indent, on every path (numbered, crosshead, lead copy).
+- **Frames** (`assignSlots` in the shell): a frame whose title has no number,
+  in a list that has numbers, is numbered on in frame order, so the extras'
+  pictures place by entry like the rest.
+- **To ship:** commit; `publish-plugin.sh dev`, prove on Discovery,
+  `publish-plugin.sh promote` for the lab.

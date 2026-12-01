@@ -1107,6 +1107,11 @@
       var num = c.identifier === 'image' && title && (opsText(title.content.text || []).match(/^\s*0*(\d+)/) || [])[1];
       slots.push({ header: c.identifier === 'header-image', entry: num ? Number(num) : null, isEntry: c.identifier === 'image' });
     });
+    // Unnumbered extras after a numbered list (a web listicle's "coming soon"
+    // items, 2026-12-01) are numbered on from the list in frame order, which
+    // is how parseListicleItems numbers them for placement.byUrl.
+    var top = slots.reduce(function (m, s) { return Math.max(m, s.entry || 0); }, 0);
+    if (top) slots.forEach(function (s) { if (s.isEntry && s.entry == null) s.entry = ++top; });
     // Type 4 snippet lists: titles carry no number, so entry N is the Nth
     // entry picture frame — filename numbers and the AI's matches still apply.
     if (!slots.some(function (s) { return s.entry != null; })) {
@@ -1967,7 +1972,7 @@
               ? '<div><span class="n">' + (i + 1) + '.</span>' + esc(e.crosshead || e.name || '(no crosshead)') + '</div>'
               : e.section ? '<div><strong>' + esc(e.name) + '</strong> <span class="n">(section heading)</span></div>'
               : (e.sectionBefore ? '<div><strong>' + esc(e.sectionBefore.name) + '</strong> <span class="n">(section heading)</span></div>' : '') +
-                '<div><span class="n">[' + e.number + ']</span>' + esc(e.name || e.crosshead || '') + '</div>';
+                '<div><span class="n">' + (e.unnumbered ? '[–]' : '[' + e.number + ']') + '</span>' + esc(e.name || e.crosshead || '') + '</div>';
           }).join('') + (parsed.entries.length > 60 ? '<div class="n">… and ' + (parsed.entries.length - 60) + ' more</div>' : '');
 
           load.finish();
