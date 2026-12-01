@@ -2840,6 +2840,7 @@ function fillFromPrevious(digital, ids, previous) {
     waiting: 'No pictures yet',
     'built-by-hand': 'Already drafted — apple.news link posted in the chat',
     'doc-missing': 'Word doc missing from the export',
+    web: 'Article on topgear.com, pictures from the page',
   };
 
   // The article summary under the picker: one status line, a few one-line
@@ -2847,11 +2848,15 @@ function fillFromPrevious(digital, ids, previous) {
   // (Benn, 2026-10-12: "too much text, needs to be collapsed bullet points".)
   function bundleInfoHtml(b) {
     var when = function (ts) { return esc(String(ts || '').replace('T', ' ').slice(5, 16)); };
-    var n = (b.images || []).length;
-    var head = '<strong>' + esc(PICTURE_STATUS[b.pictureStatus] || b.pictureStatus) + '</strong>' +
-      (n ? ' · ' + n + ' picture' + (n === 1 ? '' : 's') : '') +
-      (b.source === 'upload' ? ' · your upload' : ' · ' + esc(b.sender) + ', ' + when(b.ts));
     var link = function (href, text) { return '<a href="' + esc(href) + '" target="_blank" rel="noopener">' + text + '</a>'; };
+    var n = (b.images || []).length;
+    // An article a writer linked from topgear.com: the page is read when it
+    // is built, pictures included, so there is nothing to say about pictures.
+    var head = b.kind === 'url'
+      ? '<strong>Article on topgear.com</strong> · ' + link(b.url, 'open the page') + ' · ' + esc(b.sender) + ', ' + when(b.ts)
+      : '<strong>' + esc(PICTURE_STATUS[b.pictureStatus] || b.pictureStatus) + '</strong>' +
+        (n ? ' · ' + n + ' picture' + (n === 1 ? '' : 's') : '') +
+        (b.source === 'upload' ? ' · your upload' : ' · ' + esc(b.sender) + ', ' + when(b.ts));
 
     var must = [];
     if (b.statusNote) must.push(esc(brief(b.statusNote, 110)));
@@ -2955,6 +2960,11 @@ function fillFromPrevious(digital, ids, previous) {
   // someone must fetch, instructions. Empty frames are added after placement.
   function bundleNotes(bundle) {
     var notes = [];
+    // Built from the website: where it came from, and who asked for it.
+    if (bundle.kind === 'url') {
+      notes.push({ anchor: {}, text: TOOL_PREFIX + 'Built from ' + bundle.url + (bundle.sender ? ', asked for in WhatsApp by ' + bundle.sender : '') + '.' });
+      return notes;
+    }
     var review = (bundle.review && bundle.review.queries) || [];
     review.forEach(function (q) {
       notes.push({
@@ -3356,7 +3366,7 @@ function fillFromPrevious(digital, ids, previous) {
   var cssInjected = false;
   // Build id, replaced by build-plugin.js. Check it in Studio's console with
   // __wdVersion to confirm which build the browser actually loaded.
-  var PLUGIN_BUILD = '0c2a1b43';
+  var PLUGIN_BUILD = 'caad8f0e';
   try {
     window.__wdVersion = PLUGIN_BUILD;
     console.info('[word-digital] plug-in build ' + PLUGIN_BUILD);
@@ -3724,7 +3734,9 @@ function fillFromPrevious(digital, ids, previous) {
               : b.imported ? 'imported ' + day(b.imported.at)
               : b.builtByHand ? 'draft posted ' + day(b.builtByHand.ts)
               : (PICTURE_STATUS[b.pictureStatus] || b.pictureStatus);
-            return '<option value="' + esc(b.key) + '">' + esc(b.name) + ' — ' + esc(label) + '</option>';
+            // A web article is listed by its page's headline once the receiver has read it
+            var shown = b.kind === 'url' && b.headline ? b.headline : b.name;
+            return '<option value="' + esc(b.key) + '">' + esc(shown) + ' — ' + esc(label) + '</option>';
           };
           var group = function (label, items) {
             return items.length ? '<optgroup label="' + esc(label) + '">' + items.map(opt).join('') + '</optgroup>' : '';
@@ -3779,11 +3791,12 @@ function fillFromPrevious(digital, ids, previous) {
       var src = $('source').value;
       $('parse').disabled = src === 'docx' ? !$('file').files.length
         : src === 'url' ? !$('url').value.trim()
-        : !(state.bundle && state.bundle.docStored);
+        : !(state.bundle && (state.bundle.docStored || state.bundle.kind === 'url'));
       $('parse').textContent = src === 'docx' ? 'Read document'
         : src === 'url' ? 'Fetch article'
         : state.bundle && state.bundle.imported ? 'Re-import'
         : state.bundle && state.bundle.pictureStatus === 'built-by-hand' ? 'Import'
+        : state.bundle && state.bundle.kind === 'url' ? 'Fetch article'
         : 'Load';
     }
 
@@ -3792,7 +3805,7 @@ function fillFromPrevious(digital, ids, previous) {
       var file = $('file').files[0];
       if (source === 'docx' && !file) return;
       if (source === 'url' && !$('url').value.trim()) return;
-      if (source === 'whatsapp' && !(state.bundle && state.bundle.docStored)) return;
+      if (source === 'whatsapp' && !(state.bundle && (state.bundle.docStored || state.bundle.kind === 'url'))) return;
       state.fetchImage = null;
       state.bundleKey = null;
       state.placement = null;
@@ -3809,10 +3822,12 @@ function fillFromPrevious(digital, ids, previous) {
 
       // What is happening, step by step, while the article loads
       var viaReceiverNow = source === 'docx' && $('docx-fetch').checked && !!receiverKey();
+      // A web article: pasted as a URL, or linked by a writer in the chat
+      var fromWeb = source === 'url' || (source === 'whatsapp' && state.bundle.kind === 'url');
       var load = stageList($('load-list'), []
-        .concat(needsImport ? [{ id: 'import', label: 'Fetch the pictures again and run the AI checks', detail: 'Usually 1–2 minutes' }] : [])
+        .concat(needsImport && !fromWeb ? [{ id: 'import', label: 'Fetch the pictures again and run the AI checks', detail: 'Usually 1–2 minutes' }] : [])
         .concat(viaReceiverNow ? [{ id: 'receiver', label: 'Fetch the linked pictures and run the AI checks', detail: 'Usually 1–2 minutes' }] : [])
-        .concat(source === 'url' ? [{ id: 'fetch', label: 'Fetch the article from topgear.com' }] : [{ id: 'doc', label: 'Read the Word document' }])
+        .concat(fromWeb ? [{ id: 'fetch', label: 'Fetch the article from topgear.com' }] : [{ id: 'doc', label: 'Read the Word document' }])
         .concat([{ id: 'layout', label: 'Choose the article template' }]));
       $('load').classList.remove('wdab-hidden');
 
@@ -3843,22 +3858,36 @@ function fillFromPrevious(digital, ids, previous) {
         state.uploadedFilename = bundle.name;
       }
 
-      var pipeline;
-      if (source === 'url') {
-        var articleUrl = $('url').value.trim();
-        try { articleUrl = normaliseArticleUrl(articleUrl); $('url').value = articleUrl; } catch (e) { /* parseFromUrl reports it */ }
+      // A topgear.com article: the page's copy and pictures, read through the
+      // proxy. A list says which item each picture belongs to: place by entry,
+      // and the page's own main picture as the opener (it may also be an
+      // item's picture — then it is placed in both).
+      function readWebArticle(articleUrl) {
         load.start('fetch');
-        pipeline = parseFromUrl(articleUrl, type).then(function (r) {
+        return parseFromUrl(articleUrl, type).then(function (r) {
           load.start('layout');
           type = r.type;
           showDetected(r.detected);
           state.imageUrls = r.imageUrls || [];
-          // A topgear.com list says which item each picture belongs to: place
-          // by entry, and the page's own main picture as the opener (it may
-          // also be an item's picture — then it is placed in both).
           if (r.imageEntries && state.imageUrls.length) state.placement = { byUrl: r.imageEntries, heroUrl: state.imageUrls[0] };
           state.uploadedFilename = slugFromUrl(articleUrl);
           return { meta: r.meta, entries: r.entries };
+        });
+      }
+
+      var pipeline;
+      if (source === 'url') {
+        var articleUrl = $('url').value.trim();
+        try { articleUrl = normaliseArticleUrl(articleUrl); $('url').value = articleUrl; } catch (e) { /* parseFromUrl reports it */ }
+        pipeline = readWebArticle(articleUrl);
+      } else if (source === 'whatsapp' && state.bundle.kind === 'url') {
+        // An article a writer linked in the chat ("Can we upload this please"):
+        // read from topgear.com like a pasted URL. The bundle only says which
+        // article; afterwards it is marked imported in the shared inbox.
+        var webBundle = state.bundle;
+        pipeline = readWebArticle(webBundle.url).then(function (parsed) {
+          state.bundleKey = webBundle.key;
+          return parsed;
         });
       } else if (source === 'whatsapp') {
         var bundle = state.bundle;
@@ -4081,7 +4110,7 @@ function fillFromPrevious(digital, ids, previous) {
           template = deepClone(template || TEMPLATES[state.parsedData.type]);
           // Crosshead article from WhatsApp: pictures the AI matched to a
           // section go under that section; the rest become a gallery.
-          var sectioned = created && state.bundleKey && state.parsedData.type === 'crosshead'
+          var sectioned = created && state.bundleKey && state.bundleImages && state.parsedData.type === 'crosshead'
             ? sectionPictures(state.parsedData.entries, state.bundle) : null;
           // Placed by picture name: the first item's frame opens the copy,
           // and the closing frame is dropped.
