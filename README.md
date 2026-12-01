@@ -35,9 +35,12 @@ The desk's WhatsApp chat export, saved to `/TG WhatsApp exports` in Dropbox, is
 picked up by the receiver (`~/Documents/claude-project-web-digital-topgear`,
 deployed on the same Fly app as the proxy). The receiver turns every Word doc
 from the last 14 days into a **bundle**: the doc, its Dropbox pictures (resized
-to max 2000px wide), and Claude's reading of the chat. It never writes to
-Studio. The plug-in's **From WhatsApp** source lists the bundles in three
-groups:
+to max 2000px wide), and Claude's reading of the chat. A topgear.com article a
+writer links in the chat ("Can we upload this please Benn? <link>") is a
+bundle too (`kind: 'url'`): it loads through the URL source's path, copy and
+pictures from the page, and is marked imported like a doc. The receiver never
+writes to Studio. The plug-in's **From WhatsApp** source lists the bundles in
+three groups:
 
 - **Waiting**: new, with pictures and AI already done.
 - **Already drafted — apple.news link posted in the chat**: the chat shows an

@@ -670,3 +670,32 @@ for both list directions. Not committed or published.
   pictures place by entry like the rest.
 - **To ship:** commit; `publish-plugin.sh dev`, prove on Discovery,
   `publish-plugin.sh promote` for the lab.
+
+## 21. Articles linked from topgear.com in the chat were never offered (BUILT 2026-12-01)
+
+**Reported:** 2026-12-01 (Benn: the 17:31 export said "no new articles"
+although Jack had posted "Can we upload this please Benn? Thanks
+https://www.topgear.com/car-news/hot-hatch/best-electric-hot-hatches")
+**Status:** built in the receiver and the plug-in; receiver tests pass (63);
+the three links of the last fortnight resolve on the live pages.
+
+- **What happened.** The receiver only ever made a bundle from a Word doc. A
+  topgear.com link was classified (`topgear`) and ignored, so a request made
+  with a link had to be built by pasting the URL into the plug-in by hand. In
+  the chat's history 143 of 160 topgear.com links were Jack's requests.
+- **Receiver.** A topgear.com article link from a writer (not an editor in
+  `EDITOR_SENDERS`; not in a message that also carries a doc or a picture
+  link) is a bundle of `kind: 'url'` (`bundle.js` `findAnchors`,
+  `classify-link.js` `topgearArticle`). No doc, no Dropbox, no AI: the
+  receiver reads the page once for its headline and shape (`web.js`,
+  `pipeline.js` `describeWeb`) and lists it with `pictureStatus: 'web'`. An
+  editor's apple.news reply marks it built by hand like a doc.
+- **Plug-in.** A `url` bundle in *From WhatsApp* loads through the URL
+  source's path (`readWebArticle`: `parseFromUrl`, pictures by item), then is
+  marked imported in the shared inbox like a doc bundle. The summary shows
+  the page link; the article gets one comment naming the page and who asked.
+  Pictures come from the page, so the bundle picture logic
+  (`sectionPictures`, `bundlePlacement`) is skipped for it.
+- **Not done.** Writers' links that are references, not requests (Ollie's
+  "Zeekr: <link>"), will be listed too; the editor ignores them. A link
+  posted by an editor is never an article.
