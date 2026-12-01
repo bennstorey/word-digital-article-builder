@@ -115,6 +115,16 @@ const partOps     = part => (part && part.ops) ? part.ops : (part || []);
 const partFlagged = part => !!(part && part.flagged);
 const mkPart      = (ops, flagged) => ({ ops: ops, flagged: !!flagged });
 
+// A paragraph that is only a hyperlink ("Read the full review here") is set
+// without the first-line indent: body variant 1, the style an entry's first
+// paragraph already has. The desk did this by hand on every entry of the
+// electric hot hatches (100426, 2026-12-01).
+const isLinkOnly = ops => {
+  const words = (ops || []).filter(o => o.insert && o.insert.trim());
+  return words.length > 0 && words.every(o => o.attributes && o.attributes.href);
+};
+const bodyStyles = ops => isLinkOnly(ops) ? { style: '_option1' } : {};
+
 function paraToDeltas(para, opts) {
   return nodesToDeltas(para.childNodes, opts);
 }
@@ -697,30 +707,58 @@ function isListicle(article) {
 }
 
 function parseListicleItems(article) {
-  const base = 'https://www.topgear.com';
   const reversed = article.reversedList;
-  const total = article.items.length;
+  // An item with no title of its own is an extra after the numbered list: the
+  // car name is a heading (<h3>) at the top of its body, and a heading above
+  // that (<h2>) opens a section ("What else is coming soon?", electric hot
+  // hatches, 2026-12-01). Extras are shown unnumbered, after the list, and
+  // only the titled items count for the numbering. Before this the extras
+  // were numbered 14–16 with an empty name, the section heading was their
+  // first paragraph and the car name ordinary copy.
+  const titled = article.items.filter(item => (item.title || '').trim()).length;
+  const isHeading = p => /^H[1-6]$/.test(p.tagName);
+  const headingDeltas = p => trimDeltas(paraToDeltas(p, { italicOnly: true }));
 
   const flagged = [];
-  const entries = article.items.map((item, i) => {
-    const number = reversed ? (total - i) : (i + 1);
-    const name   = (item.title || '').trim();
+  let listed = 0, extras = 0;
+  const entries = article.items.map((item) => {
+    let name = (item.title || '').trim();
+    const unnumbered = !name;
+    const number = unnumbered ? titled + (++extras) : (reversed ? titled - listed++ : ++listed);
     // body is HTML — keep bold/italic/links and one component per paragraph
     const bodyParts = [];
+    const leading = [];   // headings above the item's copy
     for (const p of paras(item.body || '')) {
       const text = p.textContent.trim();
       if (!text) continue;
+      if (isHeading(p) && !bodyParts.length) { leading.push(p); continue; }
       const deltas = trimDeltas(paraToDeltas(p));
       if (!deltas.length) continue;
       if (shouldFlag(text)) flagged.push(flagEntry(p, text));
       bodyParts.push(deltas);
     }
-    // Item titles can carry italics (model names), so keep them rich too
-    const nameDoc = new DOMParser().parseFromString('<div>' + (item.title || '') + '</div>', 'text/html');
-    const nameDeltas = trimDeltas(nodesToDeltas(nameDoc.body.firstChild.childNodes, { italicOnly: true }));
+    let nameDeltas;
+    if (unnumbered && leading.length) {
+      const nameP = leading.pop();
+      name = nameP.textContent.trim();
+      nameDeltas = headingDeltas(nameP);
+    } else {
+      // Item titles can carry italics (model names), so keep them rich too
+      const nameDoc = new DOMParser().parseFromString('<div>' + (item.title || '') + '</div>', 'text/html');
+      nameDeltas = trimDeltas(nodesToDeltas(nameDoc.body.firstChild.childNodes, { italicOnly: true }));
+    }
     // Carry the item name as a crosshead too, so a listicle URL still builds
     // correctly if the user picks Type 3 (crosshead) rather than Type 1/2.
-    return { number, name, nameDeltas, crosshead: name, crossheadDeltas: nameDeltas, bodyParts };
+    const entry = { number, name, nameDeltas, crosshead: name, crossheadDeltas: nameDeltas, bodyParts };
+    if (unnumbered) entry.unnumbered = true;
+    // A heading left above the name opens a section, shown where this entry
+    // is reached; any further headings are that section's copy.
+    if (leading.length) {
+      const first = leading.shift();
+      entry.sectionBefore = { name: first.textContent.trim(), nameDeltas: headingDeltas(first),
+        bodyParts: leading.map(p => trimDeltas(paraToDeltas(p))).filter(d => d.length) };
+    }
+    return entry;
   });
   return { entries, flagged };
 }
@@ -1232,10 +1270,12 @@ async function parseFromUrl(articleUrl, type) {
       applyParsed(meta, parsed, debug);
       debug.listicle = true;
       if (type === 'auto') {
+        const extras = entries.filter(e => e.unnumbered).length;
+        const more = extras ? `, plus ${extras} unnumbered after the list` : '';
         detected = article.numberedList === false
           ? { type: 'snippet', reason: `topgear.com list of ${entries.length}, not numbered` }
           : { type: article.reversedList ? 'countdown' : 'ascending',
-              reason: `topgear.com list of ${entries.length}${article.reversedList ? ', counting down' : ''}` };
+              reason: `topgear.com list of ${entries.length - extras}${article.reversedList ? ', counting down' : ''}${more}` };
       }
     } else {
       let bodyHtml = (typeof article.body === 'string' && article.body.includes('<')) ? article.body : '';
@@ -1300,6 +1340,22 @@ function sectionizeEntries(entries) {
   return sections;
 }
 
+// A section heading inside a numbered list, as the desk sets it by hand: the
+// separator before it in variant 4, then the heading as a centred title
+// ("What else is coming soon?" in the electric hot hatches, 100426; the pickup
+// trucks' "RANGE EXTENDERS", 93132). The previous entry's own separator is
+// restyled rather than doubled. Until 2026-12-01 this was a plain crosshead.
+function pushSectionHeading(result, sec) {
+  const last = result[result.length - 1];
+  if (last && last.identifier === 'separator') last.styles = Object.assign({}, last.styles, { style: '_option4' });
+  else result.push({ identifier: 'separator', styles: { style: '_option4' }, content: {}, id: genId() });
+  result.push({ identifier: 'title', styles: { 'text-align': '_align-middle' }, id: genId(),
+    content: { text: sec.nameDeltas && sec.nameDeltas.length ? deepClone(sec.nameDeltas) : [{ insert: sec.name }] } });
+  (sec.bodyParts || []).forEach(deltas => {
+    result.push({ identifier: 'body', styles: bodyStyles(deltas), content: { text: deltas }, id: genId() });
+  });
+}
+
 function buildNumbered(template, meta, entries, type) {
   const c = deepClone(template).data.content;
 
@@ -1337,16 +1393,20 @@ function buildNumbered(template, meta, entries, type) {
   // together, so split at each restart, sort within a section, and keep the
   // sections in document order.
   // Type 4 snippet lists have no real numbers: keep the document's order.
-  const ordered = type === 'snippet' ? entries.slice() : [].concat.apply([], sectionizeEntries(entries).map(function (section) {
+  // A web listicle's untitled extras ("coming soon") are unnumbered: they stay
+  // in the document's order, after every numbered entry.
+  const numbered = entries.filter(e => !e.unnumbered);
+  const extras = entries.filter(e => e.unnumbered);
+  const ordered = type === 'snippet' ? entries.slice() : [].concat.apply([], sectionizeEntries(numbered).map(function (section) {
     return section.sort((a, b) => type === 'countdown' ? b.number - a.number : a.number - b.number);
-  }));
+  })).concat(extras);
 
   const result = [...header];
 
   // Copy that appeared before the first numbered entry is kept in place, as
   // plain body components between the header and entry 1 — never dropped.
   (meta.leadParts || []).forEach(part => {
-    result.push({ identifier: 'body', styles: {}, content: { text: partOps(part) }, id: genId() });
+    result.push({ identifier: 'body', styles: bodyStyles(partOps(part)), content: { text: partOps(part) }, id: genId() });
   });
 
   // Numbered lists carry a section heading on the entry that followed it in
@@ -1362,11 +1422,7 @@ function buildNumbered(template, meta, entries, type) {
   ordered.forEach((entry) => {
     const sec = sectionOf.get(entry);
     if (sec && sec !== shownSection) {
-      result.push({ identifier: 'crosshead', styles: {}, id: genId(),
-        content: { text: sec.nameDeltas && sec.nameDeltas.length ? deepClone(sec.nameDeltas) : [{ insert: sec.name }] } });
-      (sec.bodyParts || []).forEach(deltas => {
-        result.push({ identifier: 'body', styles: {}, content: { text: deltas }, id: genId() });
-      });
+      pushSectionHeading(result, sec);
       shownSection = sec;
     }
     // A section heading (Type 4): the crosshead template's alternate-style
@@ -1375,15 +1431,16 @@ function buildNumbered(template, meta, entries, type) {
       result.push({ identifier: 'crosshead', styles: {}, id: genId(),
         content: { text: entry.nameDeltas && entry.nameDeltas.length ? deepClone(entry.nameDeltas) : [{ insert: entry.name }] } });
       (entry.bodyParts || []).forEach(deltas => {
-        result.push({ identifier: 'body', styles: {}, content: { text: deltas }, id: genId() });
+        result.push({ identifier: 'body', styles: bodyStyles(deltas), content: { text: deltas }, id: genId() });
       });
       return;
     }
     const group = deepClone(canonical);
 
     // Update title component (keep the template's coloured number op; NBSP separates number and name)
+    // An unnumbered extra after the list is set like a Type 4 item: the name alone.
     const titleComp = group.find(comp => comp.identifier === 'title');
-    if (type === 'snippet' && titleComp) {
+    if ((type === 'snippet' || entry.unnumbered) && titleComp) {
       // Type 4: the item name alone, in the title's normal style — the
       // ascending template's title minus its coloured number and the space.
       titleComp.content = { text: entry.nameDeltas && entry.nameDeltas.length ? deepClone(entry.nameDeltas) : [{ insert: entry.name }] };
@@ -1409,7 +1466,7 @@ function buildNumbered(template, meta, entries, type) {
 
     // Splice in extra body paragraphs (plain styles) after the first body
     const extraBodies = (entry.bodyParts || []).slice(1).map(deltas => ({
-      identifier: 'body', styles: {}, content: { text: deltas }, id: genId()
+      identifier: 'body', styles: bodyStyles(deltas), content: { text: deltas }, id: genId()
     }));
     group.splice(bodyCompIdx + 1, 0, ...extraBodies);
 
@@ -1537,7 +1594,7 @@ function buildCrosshead(template, meta, entries) {
         introBody.content = { text: partOps(part) };
         introComps.push(introBody);
       } else {
-        introComps.push({ identifier: 'body', styles: {}, content: { text: partOps(part) }, id: genId() });
+        introComps.push({ identifier: 'body', styles: bodyStyles(partOps(part)), content: { text: partOps(part) }, id: genId() });
       }
     });
   }
@@ -1588,7 +1645,7 @@ function buildCrosshead(template, meta, entries) {
 
     const rest = parts.map((part, idx) => isGalleryPart(part) ? mediaComp(part)
       : (idx === firstText && bodyComp) ? bodyComp
-      : { identifier: 'body', styles: {}, content: { text: part }, id: genId() });
+      : { identifier: 'body', styles: bodyStyles(part), content: { text: part }, id: genId() });
     const lead = group.filter(comp => comp !== bodyComp || firstText < 0 && !parts.length);
 
     result.push(...lead, ...rest);
@@ -3099,6 +3156,11 @@ function fillFromPrevious(digital, ids, previous) {
       var num = c.identifier === 'image' && title && (opsText(title.content.text || []).match(/^\s*0*(\d+)/) || [])[1];
       slots.push({ header: c.identifier === 'header-image', entry: num ? Number(num) : null, isEntry: c.identifier === 'image' });
     });
+    // Unnumbered extras after a numbered list (a web listicle's "coming soon"
+    // items, 2026-12-01) are numbered on from the list in frame order, which
+    // is how parseListicleItems numbers them for placement.byUrl.
+    var top = slots.reduce(function (m, s) { return Math.max(m, s.entry || 0); }, 0);
+    if (top) slots.forEach(function (s) { if (s.isEntry && s.entry == null) s.entry = ++top; });
     // Type 4 snippet lists: titles carry no number, so entry N is the Nth
     // entry picture frame — filename numbers and the AI's matches still apply.
     if (!slots.some(function (s) { return s.entry != null; })) {
@@ -3294,7 +3356,7 @@ function fillFromPrevious(digital, ids, previous) {
   var cssInjected = false;
   // Build id, replaced by build-plugin.js. Check it in Studio's console with
   // __wdVersion to confirm which build the browser actually loaded.
-  var PLUGIN_BUILD = 'f117559c';
+  var PLUGIN_BUILD = '0c2a1b43';
   try {
     window.__wdVersion = PLUGIN_BUILD;
     console.info('[word-digital] plug-in build ' + PLUGIN_BUILD);
@@ -3959,7 +4021,7 @@ function fillFromPrevious(digital, ids, previous) {
               ? '<div><span class="n">' + (i + 1) + '.</span>' + esc(e.crosshead || e.name || '(no crosshead)') + '</div>'
               : e.section ? '<div><strong>' + esc(e.name) + '</strong> <span class="n">(section heading)</span></div>'
               : (e.sectionBefore ? '<div><strong>' + esc(e.sectionBefore.name) + '</strong> <span class="n">(section heading)</span></div>' : '') +
-                '<div><span class="n">[' + e.number + ']</span>' + esc(e.name || e.crosshead || '') + '</div>';
+                '<div><span class="n">' + (e.unnumbered ? '[–]' : '[' + e.number + ']') + '</span>' + esc(e.name || e.crosshead || '') + '</div>';
           }).join('') + (parsed.entries.length > 60 ? '<div class="n">… and ' + (parsed.entries.length - 60) + ' more</div>' : '');
 
           load.finish();
