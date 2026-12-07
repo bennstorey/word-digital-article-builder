@@ -699,3 +699,28 @@ the three links of the last fortnight resolve on the live pages.
 - **Not done.** Writers' links that are references, not requests (Ollie's
   "Zeekr: <link>"), will be listed too; the editor ignores them. A link
   posted by an editor is never an article.
+
+## 22. Numbered list: a trusted file number beat the car name, 19 pictures one entry off (FIXED 2026-12-07)
+
+**Reported:** 2026-12-07 (Benn, article 100658 "The 75 ugliest cars of all
+time", dossier 100582)
+**Status:** fixed in `decideEntries` (index.html and the receiver's
+`entries.js`, kept in step); receiver tests pass, with the article as a fixture
+(`receiver/test/fixtures/ugliest-100658.json`).
+
+- **What happened.** The Word doc had 75 entries; the 76 pictures kept the
+  numbering of an earlier 76-entry draft (1–76, no 55: entry 55 was cut). 54
+  names agreed with their numbers, so the numbers were trusted, and the rule
+  then let a trusted number beat a name that matched one entry. Result: 27 and
+  28 swapped (Subaru Impreza Casa Blanca, Chevrolet HHR), frame 55 (Mini
+  Countryman) empty, 56–71 each showing the previous car, "72 - Mitsubishi
+  Colt CZC" left loose in the dossier. Benn fixed the pictures by hand.
+- **Rule now.** A name that matches one entry places the picture there; the
+  number is a tie-break (the same title twice), a stand-in (a bare "29.jpg" or
+  a name with no words in common with any title, only when the numbers are
+  trusted), and it still wins when the name also mentions the numbered entry
+  by a distinctive word ("32 - Mansory BMW XM" where 32 is "Anything modified
+  by Mansory" and 33 is "BMW XM"). Every placement whose number disagrees
+  keeps its "Check the picture" comment. This reverses the §11 decision for
+  "10 - Renault 4.jpg": it now goes to the Renault 4 entry, flagged, not to
+  entry 10.

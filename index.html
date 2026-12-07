@@ -331,15 +331,25 @@ function paras(html) {
   // line, so each label and its value are read on their own (BMW 3 Series,
   // 2026-10-29: the headline went into the feed headline, the byline into
   // the standfirst). Only paragraphs holding a label are split.
+  // The split is done on the DOM, not on the HTML string: a break inside a
+  // bold run ("Words: Paul Horrell ⏎ ⏎ ⏎ What's this?", the crosshead typed
+  // straight after the byline, Xpeng L03 2026-12-02) arrives as
+  // <strong><br><br>What's this?</strong>, and cutting that string left the
+  // crosshead's bold behind with the stray tags, so it was read as plain intro.
+  // Range.extractContents keeps the formatting around each line.
   doc.querySelectorAll('p').forEach(p => {
     if (!p.querySelector('br') || !HAS_META_LABEL.test(p.textContent)) return;
-    const lines = p.innerHTML.split(/<br\s*\/?>/i);
-    lines.forEach(html => {
+    p.querySelectorAll('br').forEach(br => {
+      const range = doc.createRange();
+      range.setStart(p, 0);
+      range.setEndBefore(br);
       const line = doc.createElement('p');
-      line.innerHTML = html;
+      line.appendChild(range.extractContents());
       p.before(line);
+      br.remove();
     });
-    p.remove();
+    // What is left after the last break is the final line
+    if (!p.textContent.trim()) p.remove();
   });
   // Innermost blocks only: <blockquote><p>…</p></blockquote> is one paragraph,
   // not the same text twice.
@@ -2083,12 +2093,21 @@ function matchEntry(file, entries) {
 // Returns [{ name, entry, by: 'name'|'number'|'ai'|null, fileNumber, nameEntry,
 //          candidates, conflict }]. conflict: the file number says another entry.
 //
+// A name that matches one entry places the picture there, whatever its number
+// says. On article 100658 (7 Dec 2026, "The 75 ugliest cars of all time")
+// entry 55 had been cut from the copy while the pictures kept their numbers
+// 1–76, so "56 - Mini Countryman" to "75 - Dodge Dart" each sat one entry off
+// and 27/28 were swapped: the number had been allowed to beat the name. The one
+// exception: the name also mentions the numbered entry by a distinctive word
+// ("32 - Mansory BMW XM.jpg" where 32 is "Anything modified by Mansory" and 33
+// is "BMW XM"); then the name is ambiguous and the number decides.
 // The file numbers are trusted as entry numbers only when the pictures whose
-// names match an entry mostly agree with their numbers. Then a disagreeing one
-// keeps its number — "10 - Renault 4.jpg" was chosen for entry 10 although a
-// Renault 4 is also entry 51 (KNOWN-ISSUES 11) — and the editor is told. When
-// they mostly disagree (99305: a running number), the name wins everywhere and
-// a name that matches nothing is left unplaced rather than put at its number.
+// names match an entry mostly agree with their numbers; then a name with no
+// match ("29.jpg", "Will.i.am's custom DeLorean") is placed at its number. When
+// they mostly disagree (99305: a running number) such a name is left unplaced.
+// Every placement whose number says another entry is flagged (conflict) so the
+// editor is told. The Renault 4 of KNOWN-ISSUES 11 ("10 - Renault 4.jpg", entry
+// 10 a general item, the car itself entry 51) now goes to 51 with the flag.
 function decideEntries(files, entries, opts = {}) {
   const list = entryTitleList(entries);
   const count = list.reduce((m, e) => Math.max(m, e.number || 0), 0);
@@ -2097,12 +2116,20 @@ function decideEntries(files, entries, opts = {}) {
   const agree = judged.filter(x => x.m.fileNumber === x.m.entry).length;
   const numbersTrusted = agree >= judged.length - agree;
   const inRange = n => n != null && n >= 1 && (!count || n <= count);
+  // Does the file name mention entry n by a word other than its make?
+  const titleTokens = new Map(list.map(e => [e.number, entryTokens(e.name)]));
+  const mentions = (words, n) => {
+    const tt = titleTokens.get(n) || [];
+    const pair = tt.length >= 2 ? tt[0] + ' ' + tt[1] : '';
+    const rest = tt.slice(ENTRY_MAKES.has(pair) ? 2 : 1);
+    return (rest.length ? rest : tt).some(t => words.includes(t));
+  };
 
   const out = read.map(({ f, m }) => {
     const n = m.fileNumber;
     const r = { name: f.name, entry: null, by: null, fileNumber: n, nameEntry: m.entry, candidates: m.candidates, conflict: false };
     if (m.entry != null) {
-      if (n != null && n !== m.entry && numbersTrusted && inRange(n)) { r.entry = n; r.by = 'number'; r.conflict = true; }
+      if (n != null && n !== m.entry && numbersTrusted && inRange(n) && mentions(m.words, n)) { r.entry = n; r.by = 'number'; r.conflict = true; }
       else { r.entry = m.entry; r.by = 'name'; r.conflict = n != null && n !== m.entry; }
     } else if (m.candidates.length > 1) {
       r.pending = true; // settled below, once the sure ones have claimed theirs
