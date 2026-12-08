@@ -725,18 +725,28 @@ function parseListicleItems(article) {
   // only the titled items count for the numbering. Before this the extras
   // were numbered 14–16 with an empty name, the section heading was their
   // first paragraph and the car name ordinary copy.
+  // An untitled item before the first titled one, with no heading of its own,
+  // is the article's lead copy, not an item: topgear.com carries the intro as
+  // items[0], with the opener as its picture ("The 15 ugliest Formula One cars
+  // ever made", 100764, 2026-12-08). It goes above the first entry as plain
+  // body paragraphs (leadParts). Before this it was built as an entry with an
+  // empty title and an empty frame of its own, and shifted every picture one
+  // entry down.
   const titled = article.items.filter(item => (item.title || '').trim()).length;
   const isHeading = p => /^H[1-6]$/.test(p.tagName);
   const headingDeltas = p => trimDeltas(paraToDeltas(p, { italicOnly: true }));
 
   const flagged = [];
+  const leadParts = [];
+  const itemEntries = [];   // per item, the entry it became; null for lead copy
+  const entries = [];
   let listed = 0, extras = 0;
-  const entries = article.items.map((item) => {
+  article.items.forEach((item) => {
     let name = (item.title || '').trim();
     const unnumbered = !name;
-    const number = unnumbered ? titled + (++extras) : (reversed ? titled - listed++ : ++listed);
     // body is HTML — keep bold/italic/links and one component per paragraph
     const bodyParts = [];
+    const bodyTexts = [];
     const leading = [];   // headings above the item's copy
     for (const p of paras(item.body || '')) {
       const text = p.textContent.trim();
@@ -746,7 +756,14 @@ function parseListicleItems(article) {
       if (!deltas.length) continue;
       if (shouldFlag(text)) flagged.push(flagEntry(p, text));
       bodyParts.push(deltas);
+      bodyTexts.push(text);
     }
+    if (unnumbered && !leading.length && !entries.length) {
+      bodyParts.forEach((deltas, k) => leadParts.push(mkPart(deltas, shouldFlag(bodyTexts[k]))));
+      itemEntries.push(null);
+      return;
+    }
+    const number = unnumbered ? titled + (++extras) : (reversed ? titled - listed++ : ++listed);
     let nameDeltas;
     if (unnumbered && leading.length) {
       const nameP = leading.pop();
@@ -768,9 +785,10 @@ function parseListicleItems(article) {
       entry.sectionBefore = { name: first.textContent.trim(), nameDeltas: headingDeltas(first),
         bodyParts: leading.map(p => trimDeltas(paraToDeltas(p))).filter(d => d.length) };
     }
-    return entry;
+    entries.push(entry);
+    itemEntries.push(entry);
   });
-  return { entries, flagged };
+  return { entries, flagged, leadParts, itemEntries };
 }
 
 // Collect every image the article carries, whatever its contentType.
@@ -1270,12 +1288,15 @@ async function parseFromUrl(articleUrl, type) {
       // Keyed by the address actually downloaded: the hero and an item can be
       // the same file under two spellings, and only one copy is fetched.
       imageEntries = {};
+      // An item that became lead copy (the page's intro item) has no entry;
+      // its picture is the opener, which the header takes.
       article.items.forEach((item, i) => {
         const src = item.media && item.media.image && item.media.image.src;
-        if (!src || !entries[i]) return;
+        const entry = parsed.itemEntries[i];
+        if (!src || !entry) return;
         const url = articleImageUrl(src);
         const got = imageUrls.find(u => u === url) || imageUrls.find(u => imageFileName(u) === imageFileName(url));
-        if (got) imageEntries[got] = entries[i].number;
+        if (got) imageEntries[got] = entry.number;
       });
       applyParsed(meta, parsed, debug);
       debug.listicle = true;
@@ -3193,6 +3214,15 @@ function fillFromPrevious(digital, ids, previous) {
       var num = c.identifier === 'image' && title && (opsText(title.content.text || []).match(/^\s*0*(\d+)/) || [])[1];
       slots.push({ header: c.identifier === 'header-image', entry: num ? Number(num) : null, isEntry: c.identifier === 'image' });
     });
+    // A number at the front of a title is the entry number only if every such
+    // number could be one: no higher than the count of entry frames. Titles
+    // that open with a year ("1972 Eifelland", the 15 ugliest F1 cars, 100764,
+    // 2026-12-08), a price or a power figure are not numbered, and reading
+    // them as entries 1972, 1979… matched no picture: every frame stayed empty.
+    var frames = slots.filter(function (s) { return s.isEntry; }).length;
+    if (slots.some(function (s) { return s.entry != null && s.entry > frames; })) {
+      slots.forEach(function (s) { s.entry = null; });
+    }
     // Unnumbered extras after a numbered list (a web listicle's "coming soon"
     // items, 2026-12-01) are numbered on from the list in frame order, which
     // is how parseListicleItems numbers them for placement.byUrl.
@@ -3393,7 +3423,7 @@ function fillFromPrevious(digital, ids, previous) {
   var cssInjected = false;
   // Build id, replaced by build-plugin.js. Check it in Studio's console with
   // __wdVersion to confirm which build the browser actually loaded.
-  var PLUGIN_BUILD = '69cb9885';
+  var PLUGIN_BUILD = 'ddc868f1';
   try {
     window.__wdVersion = PLUGIN_BUILD;
     console.info('[word-digital] plug-in build ' + PLUGIN_BUILD);
