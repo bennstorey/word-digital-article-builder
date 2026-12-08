@@ -724,3 +724,44 @@ time", dossier 100582)
   keeps its "Check the picture" comment. This reverses the §11 decision for
   "10 - Renault 4.jpg": it now goes to the Renault 4 entry, flagged, not to
   entry 10.
+
+## 23. URL list whose titles open with a year: no picture placed, intro built as an empty item (FIXED 2026-12-08)
+
+**Reported:** 2026-12-08 (Benn, article 100764 "The 15 ugliest Formula One
+cars ever made", dossier 100747, built from the topgear.com page)
+**Status:** fixed in `assignSlots` (plugin-shell.js) and `parseListicleItems` /
+`parseFromUrl` (index.html); dev build made, to be proved on Discovery and
+promoted.
+
+- **What happened.** All 16 pictures were fetched, named from the page
+  ("1. Eifelland" … "15. 2024 anything") and added to the Dossier, and the
+  page said which item each belongs to. `assignSlots` reads the entry number
+  from the first digits of each frame's title; these titles open with the
+  car's year ("1972 Eifelland", "1979 Ensign N179"), so the frames were
+  numbered 1972, 1979, 1973… No picture's entry matched a frame, so only the
+  opener went into the header and the 15 entry frames were left empty with an
+  "Empty frame: fill or delete." comment each. Benn placed them by hand
+  (versions 0.2–0.17).
+- **Second cause, hidden behind the first.** topgear.com carries the intro as
+  `items[0]`: no title, the opener as its picture. §20 made an untitled item
+  an extra after the list, so the intro became an entry with an empty title
+  and an empty frame of its own, placed first (a snippet list keeps page
+  order), and its paragraphs were the first item's copy. With the frames
+  numbered in order that frame would have been entry 1 and every picture
+  would have landed one entry down.
+- **Rules now.** A number at the front of a title counts as the entry number
+  only if every such number is no higher than the count of entry frames; if
+  any is (a year, a price, a power figure), no title number is used and the
+  frames are numbered in order, as a snippet list is. An untitled item before
+  the first titled one, with no heading of its own, is lead copy: its
+  paragraphs go above entry 1 as plain body (`leadParts`), it gets no frame,
+  and its picture is the opener. Untitled items after a titled one are still
+  extras (§20). `parseListicleItems` now returns `itemEntries` (the entry per
+  page item, null for lead copy) and `parseFromUrl` keys the pictures by it.
+- **Checked:** the page's JSON through the engine gives 15 entries numbered
+  1–15, two lead paragraphs, 16 frames, pictures keyed 1–15 and the opener
+  unkeyed; `assignSlots` on the article's own JSON fills all 16 frames in
+  order; a "3. / 2. / 1." countdown and §20's numbered-on extras are
+  unchanged.
+- **To ship:** `publish-plugin.sh dev`, prove on Discovery with the article
+  above, `publish-plugin.sh promote` for the lab.

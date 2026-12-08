@@ -1117,6 +1117,15 @@
       var num = c.identifier === 'image' && title && (opsText(title.content.text || []).match(/^\s*0*(\d+)/) || [])[1];
       slots.push({ header: c.identifier === 'header-image', entry: num ? Number(num) : null, isEntry: c.identifier === 'image' });
     });
+    // A number at the front of a title is the entry number only if every such
+    // number could be one: no higher than the count of entry frames. Titles
+    // that open with a year ("1972 Eifelland", the 15 ugliest F1 cars, 100764,
+    // 2026-12-08), a price or a power figure are not numbered, and reading
+    // them as entries 1972, 1979… matched no picture: every frame stayed empty.
+    var frames = slots.filter(function (s) { return s.isEntry; }).length;
+    if (slots.some(function (s) { return s.entry != null && s.entry > frames; })) {
+      slots.forEach(function (s) { s.entry = null; });
+    }
     // Unnumbered extras after a numbered list (a web listicle's "coming soon"
     // items, 2026-12-01) are numbered on from the list in frame order, which
     // is how parseListicleItems numbers them for placement.byUrl.
