@@ -730,8 +730,9 @@ time", dossier 100582)
 **Reported:** 2026-12-08 (Benn, article 100764 "The 15 ugliest Formula One
 cars ever made", dossier 100747, built from the topgear.com page)
 **Status:** fixed in `assignSlots` (plugin-shell.js) and `parseListicleItems` /
-`parseFromUrl` (index.html); dev build made, to be proved on Discovery and
-promoted.
+`parseFromUrl` (index.html); published to Discovery and promoted to the lab
+2026-12-08 (build ddc868f1), proven on the page's JSON, not yet on a rebuild
+of 100764 in Studio.
 
 - **What happened.** All 16 pictures were fetched, named from the page
   ("1. Eifelland" … "15. 2024 anything") and added to the Dossier, and the
@@ -763,5 +764,4 @@ promoted.
   unkeyed; `assignSlots` on the article's own JSON fills all 16 frames in
   order; a "3. / 2. / 1." countdown and §20's numbered-on extras are
   unchanged.
-- **To ship:** `publish-plugin.sh dev`, prove on Discovery with the article
-  above, `publish-plugin.sh promote` for the lab.
+- **Shipped:** `publish-plugin.sh dev` and `promote`, 2026-12-08.
