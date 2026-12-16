@@ -765,3 +765,31 @@ of 100764 in Studio.
   order; a "3. / 2. / 1." countdown and §20's numbered-on extras are
   unchanged.
 - **Shipped:** `publish-plugin.sh dev` and `promote`, 2026-12-08.
+
+## 24. Photography credit came out as a crosshead, not in the byline (FIXED 2026-12-16, not yet shipped)
+
+- **Seen:** "First Drive eBay Porsche Boxster S" (101799), Ad-hoc AN+ Articles,
+  from the WhatsApp export of 16 Dec 2026. The doc has
+  "**Words:** Joe Holding ⏎ **Photography:** Joseph Harding" in one paragraph.
+  The line break split it in two; "Words:" was read as the byline, but
+  "Photography:" is not a label the engine knew, so its bold run became a
+  crosshead with the name as body, below the Follow block. Benn: it has
+  happened a couple of times.
+- **Rule now (Benn):** picture credits go in the same block as the byline,
+  one line each, label bold and names regular. Studio's own articles do it
+  this way ("005 tg tech One To Watch - Porsche Boxster BEV" (29673):
+  "Words: … ⏎ ILLUSTRATION: …", a "\n" inside the author text).
+- **How:** a `credit` label (photography, photographer, photos, pictures,
+  pics, images, illustration, illustrator, each with an optional "by") is
+  read only when a name follows on the same line: no link, no digits, a
+  capital first, ten words at most. So "Pictures: <Dropbox link>" and
+  "Pictures: see Dropbox" stay copy as before. Credits collect in
+  `meta.credits` as `{ label, name }`; the label is written "Photography:"
+  or "Illustration:", like "Words:". `setAuthor` puts them under the byline.
+  A label with its name on the next line is not handled: it stays copy.
+  The credit is not shown in the Check stage's fields; it travels with the
+  parsed doc.
+- **Checked:** the Boxster doc gives byline "Words: Joe Holding ⏎ Photography:
+  Joseph Harding", first crosshead "What's this?", and the name nowhere in the
+  copy; "Words / Photos by / Illustration" gives three lines; a numbered list
+  picks the credit up too; a byline with no credit is unchanged.

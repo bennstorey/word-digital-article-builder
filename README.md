@@ -131,7 +131,7 @@ its own `<ol><li>` before the entry's copy; three or more of those make the
 entries, numbered by position. This fixed "51 Worst Cars" and "Ugliest F1 cars",
 which previously parsed to 2 and 0 entries.
 
-Metadata is picked up from `Feed headline:`, `Article headline:`, `Article subhead:` and `Words:` lines. Bold, italics and links are preserved everywhere, and **each paragraph becomes its own body component**.
+Metadata is picked up from `Feed headline:`, `Article headline:`, `Article subhead:` and `Words:` lines. Picture credits (`Photography:`, `Photos:`, `Pictures:`, `Illustration:` and similar, with a name on the same line) go into the byline block under `Words:`, one line each (KNOWN-ISSUES 24). Bold, italics and links are preserved everywhere, and **each paragraph becomes its own body component**.
 
 **Nothing is ever dropped.** Lines starting with `pics:`, `web gallery`,
 `embed`/`imbed`, `embargo` and bare URLs are treated as editorial instructions:

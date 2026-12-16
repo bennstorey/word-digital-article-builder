@@ -2056,6 +2056,7 @@
           title: $('title').value,
           subtitle: $('subtitle').value,
           author: $('author').value,
+          credits: pm.credits,
           score: pm.score,
           intro: pm.intro,
           introParts: pm.introParts,
