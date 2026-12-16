@@ -47,13 +47,23 @@ function setSubtitle(header, text, deltas) {
   const c = header.find(c => c.identifier === 'subtitle');
   if (c) c.content = { title: deltas && deltas.length ? deepClone(deltas) : (text ? [{ insert: text }] : []) };
 }
-function setAuthor(header, name) {
+// credits: [{ label: 'Photography:', name }] from "Photography: …" lines.
+// They go in the same block as the byline, one line each, label bold and
+// names regular, as Studio's own articles do it ("Words: … ⏎ ILLUSTRATION: …",
+// One To Watch - Porsche Boxster BEV): the line break is a "\n" in the text.
+// eBay Porsche Boxster S, 2026-12-16: the credit came out as a crosshead.
+function setAuthor(header, name, credits) {
   const c = header.find(c => c.identifier === 'author');
-  if (c) {
-    c.content = name
-      ? { name: [{ insert: 'Words:', attributes: { bold: true } }, { insert: ' ' + name }] }
-      : { name: [] };
-  }
+  if (!c) return;
+  const lines = [];
+  if (name) lines.push({ label: 'Words:', name });
+  (credits || []).forEach(cr => { if (cr && cr.name) lines.push(cr); });
+  const ops = [];
+  lines.forEach((l, i) => {
+    ops.push({ insert: l.label, attributes: { bold: true } });
+    ops.push({ insert: ' ' + l.name + (i < lines.length - 1 ? '\n' : '') });
+  });
+  c.content = { name: ops };
 }
 
 // _text_ between non-word characters; the capture group is the italic run.
@@ -181,9 +191,31 @@ const METADATA_PREFIXES = [
   { key: 'title',        re: /^(?:article\s*)?headline\s*:/i },
   { key: 'subtitle',     re: /^(?:article\s*)?(?:sub[\s-]*head(?:line)?|standfirst)\s*:/i },
   { key: 'author',       re: /^(?:words|author|byline|by)\s*:/i },
+  // Picture credits, kept only when a name follows on the same line (see
+  // creditName): "Pictures: <Dropbox link>" is an instruction, not a credit.
+  { key: 'credit',       re: /^(?:photography|photographs?|photographers?|photos?|pictures|pics|images|illustrations?|illustrators?)(?:\s+by)?\s*:/i },
 ];
 // Anywhere in a paragraph: used to find labels run together with line breaks
-const HAS_META_LABEL = /(?:headline|sub[\s-]*head|standfirst|words|author|byline)\s*:/i;
+const HAS_META_LABEL = /(?:headline|sub[\s-]*head|standfirst|words|author|byline|photograph(?:y|ers?|s)?|illustrat(?:ions?|ors?))\s*:/i;
+
+// A credit's value must read as names: "Joseph Harding", "Mark Riccioni &
+// Getty Images". No link, no digits, a capital first, ten words at most.
+function creditName(value) {
+  const v = String(value || '').trim();
+  if (!v || v.length > 100 || /https?:|www\.|\.(?:com|co\.uk|net)\b|\d/i.test(v)) return '';
+  if (!/^\p{Lu}/u.test(v) || v.split(/\s+/).length > 10) return '';
+  return v;
+}
+const creditLabel = prefix => /illustrat/i.test(prefix) ? 'Illustration:' : 'Photography:';
+// Stores one matched label: credits collect in meta.credits, the rest by key.
+function putMeta(meta, match, deltas) {
+  if (match.key === 'credit') {
+    (meta.credits = meta.credits || []).push({ label: creditLabel(match.prefix), name: match.value });
+    return;
+  }
+  meta[match.key] = match.value;
+  meta.deltas[match.key] = deltas;
+}
 // A bold "Author" / "Words" followed by the name, no colon
 const BARE_AUTHOR = /^(?:author|words|byline)\s+(?=\S)/i;
 
@@ -195,6 +227,8 @@ function matchMetaPrefix(text, p) {
     // "Feed headline: Article Headline: …": the second label is not copy
     const inner = METADATA_PREFIXES.map(l => value.match(l.re)).find(Boolean);
     if (inner) value = value.slice(inner[0].length).trim();
+    // A credit with no name on its line stays copy, so nothing is lost
+    if (key === 'credit' && !creditName(value)) continue;
     return { key, prefix: text.slice(0, text.length - value.length).trim(), value };
   }
   // Only when the bold run is the label word alone and a short name follows,
@@ -447,10 +481,7 @@ function parseNumbered(html, type) {
       const match = matchMetaPrefix(text, p);
       if (match) {
         if (match.value === '') { pendingMetaKey = match.key; }
-        else {
-          meta[match.key] = match.value;
-          meta.deltas[match.key] = deltasAfterText(paraToDeltas(p, { italicOnly: true }), match.prefix);
-        }
+        else putMeta(meta, match, deltasAfterText(paraToDeltas(p, { italicOnly: true }), match.prefix));
       } else {
         // Not metadata and not an entry heading. Never dropped: kept as body
         // copy at the point it appeared, and flagged if it reads like an
@@ -567,10 +598,7 @@ function parseCrosshead(html) {
     const metaMatch = matchMetaPrefix(text, p);
     if (metaMatch) {
       if (metaMatch.value === '') { pendingMetaKey = metaMatch.key; }
-      else {
-        meta[metaMatch.key] = metaMatch.value;
-        meta.deltas[metaMatch.key] = deltasAfterText(paraToDeltas(p, { italicOnly: true }), metaMatch.prefix);
-      }
+      else putMeta(meta, metaMatch, deltasAfterText(paraToDeltas(p, { italicOnly: true }), metaMatch.prefix));
       continue;
     }
 
@@ -1394,7 +1422,7 @@ function buildNumbered(template, meta, entries, type) {
   const header = c.slice(0, 4);
   setArticleTitle(header, meta.title, meta.titleDeltas);
   setSubtitle(header, meta.subtitle, meta.subtitleDeltas);
-  setAuthor(header, meta.author);
+  setAuthor(header, meta.author, meta.credits);
   header.forEach(comp => { comp.id = genId(); });
 
   // Footer: everything from the 'footer' component onwards
@@ -1596,7 +1624,7 @@ function buildCrosshead(template, meta, entries) {
   const header = deepClone(c.slice(0, 4));
   setArticleTitle(header, meta.title, meta.titleDeltas);
   setSubtitle(header, meta.subtitle, meta.subtitleDeltas);
-  setAuthor(header, meta.author);
+  setAuthor(header, meta.author, meta.credits);
   header.forEach(comp => { comp.id = genId(); });
 
   // Articles that open straight on a crosshead have no intro — drop the component.
@@ -3423,7 +3451,7 @@ function fillFromPrevious(digital, ids, previous) {
   var cssInjected = false;
   // Build id, replaced by build-plugin.js. Check it in Studio's console with
   // __wdVersion to confirm which build the browser actually loaded.
-  var PLUGIN_BUILD = 'ddc868f1';
+  var PLUGIN_BUILD = '0c1d266a';
   try {
     window.__wdVersion = PLUGIN_BUILD;
     console.info('[word-digital] plug-in build ' + PLUGIN_BUILD);
@@ -4153,6 +4181,7 @@ function fillFromPrevious(digital, ids, previous) {
           title: $('title').value,
           subtitle: $('subtitle').value,
           author: $('author').value,
+          credits: pm.credits,
           score: pm.score,
           intro: pm.intro,
           introParts: pm.introParts,
