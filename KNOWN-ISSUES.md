@@ -766,7 +766,7 @@ of 100764 in Studio.
   unchanged.
 - **Shipped:** `publish-plugin.sh dev` and `promote`, 2026-12-08.
 
-## 24. Photography credit came out as a crosshead, not in the byline (FIXED 2026-12-16, not yet shipped)
+## 24. Photography credit came out as a crosshead, not in the byline (FIXED 2026-12-16)
 
 - **Seen:** "First Drive eBay Porsche Boxster S" (101799), Ad-hoc AN+ Articles,
   from the WhatsApp export of 16 Dec 2026. The doc has
@@ -793,3 +793,4 @@ of 100764 in Studio.
   Joseph Harding", first crosshead "What's this?", and the name nowhere in the
   copy; "Words / Photos by / Illustration" gives three lines; a numbered list
   picks the credit up too; a byline with no credit is unchanged.
+- **Shipped:** `publish-plugin.sh dev` and `promote`, 2026-12-16 (build 0c1d266a).
