@@ -794,3 +794,34 @@ of 100764 in Studio.
   copy; "Words / Photos by / Illustration" gives three lines; a numbered list
   picks the credit up too; a byline with no credit is unchanged.
 - **Shipped:** `publish-plugin.sh dev` and `promote`, 2026-12-16 (build 0c1d266a).
+
+## 25. Countdown list with one unnumbered entry: every picture flipped to its mirror entry (FIXED 2026-12-17, not yet published)
+
+- **Seen:** "Every 2026 F1 driver ranked" (102009), dossier "ad hoc Every 2026
+  F1 driver… ranked" (101900), Ad-hoc AN+ Articles, built from the Word doc on
+  17 Dec 2026. The list counts down 22 → 1; the pictures are named
+  "1-Esteban-Ocon.jpg" … "22-Max-Verstappen.jpg" (numbered the other way).
+  `decideEntries` matched them by name correctly (the "Placed by its name"
+  comments are right), yet 22 Esteban Ocon showed "22-Max-Verstappen" (102008)
+  and 15 Nico Hulkenberg showed "15-Oscar-Piastri" (102001). Benn: it looks as
+  if the numbers beat the names again.
+- **Cause:** in the doc the last entry is "Max Verstappen" with no "1", so it
+  is not an entry and has no frame: 21 frames, titles numbered 22–2. §23's
+  safeguard dropped every title number because 22 is more than 21 frames,
+  and the frames were then numbered 1–21 from the top. In a countdown that
+  puts each name-matched picture on its mirror entry (entry N got the picture
+  for 23 − N), which happens to equal the file number.
+- **Rule now (Benn):** keep the numbers from the titles, ignore the file
+  number, go by the name. A title number counts as an entry number when none
+  is more than two above the count of entry frames, so one or two entries
+  that lost their number do not throw the rest away. Years, prices and power
+  figures (§23) are still far above and still dropped.
+- **Checked:** the article's 21 titles and 23 picture names through
+  `decideEntries` and `assignSlots`: 19 frames get the right driver (was 0);
+  19 Alexander Albon and 14 Oliver Bearman stay empty with their pictures in
+  the Dossier, because "4-Alex-Albon" and "9-Olliver-Bearman" share no word
+  with their titles and these file numbers are not trusted (the AI's reading
+  of the picture would place them in a real run). "22-Max-Verstappen" has no
+  entry to go to while "1 Max Verstappen" is not numbered in the doc.
+- **Not done:** the unnumbered "Max Verstappen" line is still not read as
+  entry 1; the AI flags it ("Top entry has no rank number").
