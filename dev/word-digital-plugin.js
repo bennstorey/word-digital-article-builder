@@ -3247,8 +3247,12 @@ function fillFromPrevious(digital, ids, previous) {
     // that open with a year ("1972 Eifelland", the 15 ugliest F1 cars, 100764,
     // 2026-12-08), a price or a power figure are not numbered, and reading
     // them as entries 1972, 1979… matched no picture: every frame stayed empty.
+    // Two over is still a list: an entry whose title lost its number has no
+    // frame, so a countdown from 22 can have 21 frames ("Every 2026 F1 driver
+    // ranked" (102009), 17 Dec 2026: "1 Max Verstappen" had no number; the
+    // frames were renumbered 1–21 from the top and every picture was flipped).
     var frames = slots.filter(function (s) { return s.isEntry; }).length;
-    if (slots.some(function (s) { return s.entry != null && s.entry > frames; })) {
+    if (slots.some(function (s) { return s.entry != null && s.entry > frames + 2; })) {
       slots.forEach(function (s) { s.entry = null; });
     }
     // Unnumbered extras after a numbered list (a web listicle's "coming soon"
@@ -3451,7 +3455,7 @@ function fillFromPrevious(digital, ids, previous) {
   var cssInjected = false;
   // Build id, replaced by build-plugin.js. Check it in Studio's console with
   // __wdVersion to confirm which build the browser actually loaded.
-  var PLUGIN_BUILD = '0c1d266a';
+  var PLUGIN_BUILD = '3c810147';
   try {
     window.__wdVersion = PLUGIN_BUILD;
     console.info('[word-digital] plug-in build ' + PLUGIN_BUILD);
